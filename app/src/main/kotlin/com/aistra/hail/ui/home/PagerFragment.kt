@@ -1108,7 +1108,7 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
             searchInput.setSelection(searchInput.text?.length ?: 0)
         }
         tabs.isVisible = !permafrost && query.isEmpty() && tabs.tabCount > 1
-        activity.homeSearchBar.isVisible = true
+        activity.setHomeSearchVisible(true)
         updateHomeSearchMode(searchInput)
         activity.homeSearchIcon.setOnClickListener { focusHomeSearch(searchInput) }
         activity.homeSearchBar.setOnClickListener { focusHomeSearch(searchInput) }

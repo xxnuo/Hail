@@ -124,6 +124,10 @@ class MainActivity : AppCompatActivity(), NavController.OnDestinationChangedList
             }.setNegativeButton(android.R.string.cancel, null).show()
     }
 
+    fun setHomeSearchVisible(visible: Boolean) {
+        homeSearchBar.isVisible = visible && navController.currentDestination?.isHomeSearchDestination == true
+    }
+
     /* override fun onStop() {
         super.onStop()
         if (HailData.biometricLogin) finishAndRemoveTask()
@@ -133,8 +137,10 @@ class MainActivity : AppCompatActivity(), NavController.OnDestinationChangedList
         controller: NavController, destination: NavDestination, arguments: Bundle?
     ) {
         fab.tag = destination.id == R.id.nav_home
-        homeSearchBar.isVisible = destination.id == R.id.nav_home
+        homeSearchBar.isVisible = destination.isHomeSearchDestination
         if (fab.tag == true) fab.show() else fab.hide()
         invalidateOptionsMenu()
     }
+
+    private val NavDestination.isHomeSearchDestination get() = id == R.id.nav_home || id == R.id.nav_permafrost
 }
