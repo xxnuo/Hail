@@ -861,6 +861,9 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
             clearHomeSearchFocus()
             return
         }
+        if (HailData.workingMode == HailData.MODE_ISLAND_HIDE) {
+            HIsland.ensureLaunchIntentExists(packageName)
+        }
         app.packageManager.getLaunchIntentForPackage(packageName)?.let {
             HShortcuts.addDynamicShortcut(packageName)
             startActivity(it)

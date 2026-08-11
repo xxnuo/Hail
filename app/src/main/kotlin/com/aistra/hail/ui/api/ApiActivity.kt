@@ -31,10 +31,7 @@ import com.aistra.hail.app.AppManager
 import com.aistra.hail.app.HailApi
 import com.aistra.hail.app.HailData
 import com.aistra.hail.ui.theme.AppTheme
-import com.aistra.hail.utils.HPackages
-import com.aistra.hail.utils.HShortcuts
-import com.aistra.hail.utils.HTarget
-import com.aistra.hail.utils.HUI
+import com.aistra.hail.utils.*
 import com.aistra.hail.work.HWork.setAutoFreeze
 
 class ApiActivity : ComponentActivity() {
@@ -197,6 +194,9 @@ class ApiActivity : ComponentActivity() {
         if (AppManager.launchAppPrivileged(pkg)) {
             HShortcuts.addDynamicShortcut(pkg)
             return
+        }
+        if (HailData.workingMode == HailData.MODE_ISLAND_HIDE) {
+            HIsland.ensureLaunchIntentExists(pkg)
         }
         packageManager.getLaunchIntentForPackage(pkg)?.let {
             HShortcuts.addDynamicShortcut(pkg)

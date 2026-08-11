@@ -6,6 +6,11 @@ import androidx.annotation.RequiresApi
 object HShell {
     private const val BATCH_STATUS_PREFIX = "__HAIL_STATUS__"
 
+    private fun getCurrentUserId(): Int = execSU("am get-current-user").second?.trim()?.toIntOrNull() ?: 0
+
+    private val userArg: String
+        get() = "--user ${getCurrentUserId()}"
+
     fun execute(command: String, root: Boolean): Pair<Int, String?> = runCatching {
         ProcessBuilder(if (root) "su" else "sh").redirectErrorStream(true).start().run {
             val output = StringBuffer()
@@ -52,42 +57,42 @@ object HShell {
 
     fun launchApp(packageName: String): Boolean =
         HPackages.getLaunchComponentName(packageName)?.let {
-            execSU("am start --user current -n ${shellQuote(it.flattenToString())}").first == 0
+            execSU("am start $userArg -n ${shellQuote(it.flattenToString())}").first == 0
         } ?: false
 
     fun forceStopApp(packageName: String): Boolean =
-        execSU("am force-stop --user current ${shellQuote(packageName)}").first == 0
+        execSU("am force-stop $userArg ${shellQuote(packageName)}").first == 0
 
     fun forceStopApps(packageNames: Collection<String>): Set<String> =
-        execSUBatch(packageNames) { "am force-stop --user current $it" }
+        execSUBatch(packageNames) { "am force-stop $userArg $it" }
 
     fun setAppDisabled(packageName: String, disabled: Boolean): Boolean =
-        execSU("pm ${if (disabled) "disable" else "enable"} --user current ${shellQuote(packageName)}").first == 0
+        execSU("pm ${if (disabled) "disable" else "enable"} $userArg ${shellQuote(packageName)}").first == 0
 
     fun setAppsDisabled(packageNames: Collection<String>, disabled: Boolean): Set<String> =
-        execSUBatch(packageNames) { "pm ${if (disabled) "disable" else "enable"} --user current $it" }
+        execSUBatch(packageNames) { "pm ${if (disabled) "disable" else "enable"} $userArg $it" }
 
     fun setAppHidden(packageName: String, hidden: Boolean): Boolean =
-        execSU("pm ${if (hidden) "hide" else "unhide"} --user current ${shellQuote(packageName)}").first == 0
+        execSU("pm ${if (hidden) "hide" else "unhide"} $userArg ${shellQuote(packageName)}").first == 0
 
     fun setAppsHidden(packageNames: Collection<String>, hidden: Boolean): Set<String> =
-        execSUBatch(packageNames) { "pm ${if (hidden) "hide" else "unhide"} --user current $it" }
+        execSUBatch(packageNames) { "pm ${if (hidden) "hide" else "unhide"} $userArg $it" }
 
     fun setAppSuspended(packageName: String, suspended: Boolean): Boolean =
-        execSU("pm ${if (suspended) "suspend" else "unsuspend"} --user current ${shellQuote(packageName)}").first == 0
+        execSU("pm ${if (suspended) "suspend" else "unsuspend"} $userArg ${shellQuote(packageName)}").first == 0
 
     fun setAppsSuspended(packageNames: Collection<String>, suspended: Boolean): Set<String> =
-        execSUBatch(packageNames) { "pm ${if (suspended) "suspend" else "unsuspend"} --user current $it" }
+        execSUBatch(packageNames) { "pm ${if (suspended) "suspend" else "unsuspend"} $userArg $it" }
 
     fun uninstallApp(packageName: String) = execSU(
-        "pm ${if (HPackages.canUninstallNormally(packageName)) "uninstall" else "uninstall --user current"} ${shellQuote(packageName)}"
+        "pm ${if (HPackages.canUninstallNormally(packageName)) "uninstall" else "uninstall $userArg"} ${shellQuote(packageName)}"
     ).first == 0
 
     fun reinstallApp(packageName: String) =
-        execSU("pm install-existing --user current ${shellQuote(packageName)}").first == 0
+        execSU("pm install-existing $userArg ${shellQuote(packageName)}").first == 0
 
     @RequiresApi(Build.VERSION_CODES.P)
     fun setAppRestricted(packageName: String, restricted: Boolean) = execSU(
-        "appops set --user current ${shellQuote(packageName)} RUN_ANY_IN_BACKGROUND ${if (restricted) "ignore" else "allow"}"
+        "appops set $userArg ${shellQuote(packageName)} RUN_ANY_IN_BACKGROUND ${if (restricted) "ignore" else "allow"}"
     ).first == 0
 }
