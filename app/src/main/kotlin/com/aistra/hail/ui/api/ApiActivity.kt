@@ -30,6 +30,7 @@ import com.aistra.hail.app.AppInfo
 import com.aistra.hail.app.AppManager
 import com.aistra.hail.app.HailApi
 import com.aistra.hail.app.HailData
+import com.aistra.hail.app.AppUsageHistory
 import com.aistra.hail.ui.theme.AppTheme
 import com.aistra.hail.utils.*
 import com.aistra.hail.work.HWork.setAutoFreeze
@@ -201,6 +202,7 @@ class ApiActivity : ComponentActivity() {
         packageManager.getLaunchIntentForPackage(pkg)?.let {
             HShortcuts.addDynamicShortcut(pkg)
             startActivity(it)
+            AppUsageHistory.recordLaunch(pkg)
         } ?: throw ActivityNotFoundException(getString(R.string.activity_not_found))
     }
 

@@ -38,8 +38,9 @@ object AppManager {
     fun setListFrozen(
         frozen: Boolean,
         appInfo: List<AppInfo>,
-        skipWhitelisted: Boolean = true
-    ): String? = setListFrozenResult(frozen, appInfo, skipWhitelisted).toastArg
+        skipWhitelisted: Boolean = true,
+        method: AppUsageHistory.Method = AppUsageHistory.Method.MANUAL
+    ): String? = setListFrozenResult(frozen, appInfo, skipWhitelisted, method).toastArg
 
     fun setAllFrozen(frozen: Boolean): SetListFrozenResult = setListFrozenResult(
         frozen,
@@ -52,12 +53,13 @@ object AppManager {
     fun setListFrozenResult(
         frozen: Boolean,
         appInfo: List<AppInfo>,
-        skipWhitelisted: Boolean = true
+        skipWhitelisted: Boolean = true,
+        method: AppUsageHistory.Method = AppUsageHistory.Method.MANUAL
     ): SetListFrozenResult {
         val targets = appInfo.filterListFrozenTargets(skipWhitelisted)
         return if (HailData.workingMode.startsWith(HailData.SU)) {
             val (success, hasFailure) = setSuListFrozen(frozen, targets)
-            buildSetListFrozenResult(frozen, targets, success, hasFailure)
+            buildSetListFrozenResult(frozen, targets, success, hasFailure, method)
         } else {
             val success = mutableSetOf<String>()
             var hasFailure = false
@@ -67,7 +69,7 @@ object AppManager {
                     it.applicationInfo != null -> hasFailure = true
                 }
             }
-            buildSetListFrozenResult(frozen, targets, success, hasFailure)
+            buildSetListFrozenResult(frozen, targets, success, hasFailure, method)
         }
     }
 
@@ -85,9 +87,11 @@ object AppManager {
         frozen: Boolean,
         appInfo: List<AppInfo>,
         success: Set<String>,
-        hasFailure: Boolean
+        hasFailure: Boolean,
+        method: AppUsageHistory.Method
     ): SetListFrozenResult {
         if (success.isNotEmpty()) {
+            AppUsageHistory.record(success, frozen, method)
             AppStateCache.markFrozen(success, frozen)
             AppStateCache.refreshAsync(success)
         }
@@ -134,9 +138,14 @@ object AppManager {
             else -> false
         }
 
-    fun setAppFrozen(packageName: String, frozen: Boolean): Boolean =
+    fun setAppFrozen(
+        packageName: String,
+        frozen: Boolean,
+        method: AppUsageHistory.Method = AppUsageHistory.Method.MANUAL
+    ): Boolean =
         setAppFrozenRaw(packageName, frozen).also {
             if (it) {
+                AppUsageHistory.record(listOf(packageName), frozen, method)
                 AppStateCache.markFrozen(listOf(packageName), frozen)
                 AppStateCache.refreshAsync(listOf(packageName))
             }
@@ -170,7 +179,7 @@ object AppManager {
         HailData.workingMode.startsWith(HailData.SU) -> HShell.launchApp(packageName)
         HailData.workingMode.startsWith(HailData.SHIZUKU) -> HShizuku.launchApp(packageName)
         else -> false
-    }
+    }.also { if (it) AppUsageHistory.recordLaunch(packageName) }
 
     suspend fun execute(command: String): Pair<Int, String?> = withContext(Dispatchers.IO) {
         when {

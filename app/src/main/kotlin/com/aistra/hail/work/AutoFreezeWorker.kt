@@ -6,6 +6,7 @@ import androidx.work.WorkerParameters
 import com.aistra.hail.HailApp.Companion.app
 import com.aistra.hail.app.AppInfo
 import com.aistra.hail.app.AppManager
+import com.aistra.hail.app.AppUsageHistory
 import com.aistra.hail.app.HailData
 import com.aistra.hail.services.AutoFreezeService
 import com.aistra.hail.utils.HSystem
@@ -17,7 +18,9 @@ class AutoFreezeWorker(context: Context, params: WorkerParameters) : Worker(cont
             || isSkipWhileCharging(applicationContext)
         ) return Result.success() // Not stopping the AutoFreezeService here. The worker will run at some point. Then we'll stop the Service
         val checkedList = HailData.checkedList.filter { !isSkipApp(applicationContext, it) }
-        val result = AppManager.setListFrozen(true, *checkedList.toTypedArray())
+        val result = AppManager.setListFrozen(
+            true, checkedList, method = AppUsageHistory.Method.AUTO
+        )
         return if (result == null) {
             Result.failure()
         } else {

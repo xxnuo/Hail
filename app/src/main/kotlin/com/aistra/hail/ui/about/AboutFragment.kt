@@ -27,6 +27,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.*
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.navigation.fragment.findNavController
 import com.aistra.hail.HailApp.Companion.app
 import com.aistra.hail.R
 import com.aistra.hail.app.HailData
@@ -98,6 +99,9 @@ class AboutFragment : MainFragment() {
                     title = R.string.label_time,
                     desc = SimpleDateFormat.getDateInstance().format(installTime)
                 ) { HUI.showToast("\uD83E\uDD76\uD83D\uDCA8\uD83D\uDC09") }
+                ClickableItem(
+                    icon = Icons.Outlined.BarChart, title = R.string.action_usage_statistics
+                ) { findNavController().navigate(R.id.nav_usage_statistics) }
             }
             Spacer(modifier = Modifier.height(dimensionResource(R.dimen.padding_medium)))
             OutlinedCard(modifier = Modifier.padding(horizontal = dimensionResource(R.dimen.padding_medium))) {

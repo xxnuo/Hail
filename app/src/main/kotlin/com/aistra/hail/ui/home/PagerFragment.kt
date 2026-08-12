@@ -44,6 +44,7 @@ import com.aistra.hail.R
 import com.aistra.hail.app.AppInfo
 import com.aistra.hail.app.AppManager
 import com.aistra.hail.app.AppStateCache
+import com.aistra.hail.app.AppUsageHistory
 import com.aistra.hail.app.HailApi
 import com.aistra.hail.app.HailApi.addTag
 import com.aistra.hail.app.HailData
@@ -867,6 +868,7 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
         app.packageManager.getLaunchIntentForPackage(packageName)?.let {
             HShortcuts.addDynamicShortcut(packageName)
             startActivity(it)
+            AppUsageHistory.recordLaunch(packageName)
             clearHomeSearch()
             clearHomeSearchFocus()
         } ?: HUI.showToast(R.string.activity_not_found)
