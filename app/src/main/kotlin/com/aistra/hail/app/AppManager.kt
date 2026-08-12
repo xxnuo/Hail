@@ -41,6 +41,11 @@ object AppManager {
         skipWhitelisted: Boolean = true
     ): String? = setListFrozenResult(frozen, appInfo, skipWhitelisted).toastArg
 
+    fun setAllFrozen(frozen: Boolean): SetListFrozenResult = setListFrozenResult(
+        frozen,
+        HailData.checkedList.filter { isAppFrozen(it.packageName) != frozen }
+    )
+
     fun setListFrozenResult(frozen: Boolean, vararg appInfo: AppInfo): SetListFrozenResult =
         setListFrozenResult(frozen, appInfo.asList())
 

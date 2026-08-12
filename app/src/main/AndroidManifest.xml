@@ -92,6 +92,9 @@
                 android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>
 
         <receiver
+                android:name=".receiver.QuickActionReceiver"
+                android:exported="false"/>
+        <receiver
                 android:name=".receiver.DeviceAdminReceiver"
                 android:description="@string/action_lock"
                 android:exported="false"
@@ -119,6 +122,36 @@
                 android:exported="true"
                 android:icon="@drawable/ic_round_frozen"
                 android:label="@string/tile_action"
+                android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE"/>
+            </intent-filter>
+        </service>
+        <service
+                android:name=".services.UnfreezeAllTileService"
+                android:exported="true"
+                android:icon="@drawable/ic_round_unfrozen"
+                android:label="@string/action_unfreeze_all"
+                android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE"/>
+            </intent-filter>
+        </service>
+        <service
+                android:name=".services.LockFreezeTileService"
+                android:exported="true"
+                android:icon="@drawable/ic_outline_lock"
+                android:label="@string/action_lock_freeze"
+                android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE"/>
+            </intent-filter>
+        </service>
+        <service
+                android:name=".services.AutoFreezeTileService"
+                android:exported="true"
+                android:icon="@drawable/ic_round_frozen"
+                android:label="@string/auto_freeze"
                 android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE"/>

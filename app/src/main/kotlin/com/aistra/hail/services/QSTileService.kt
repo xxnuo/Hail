@@ -1,7 +1,5 @@
 package com.aistra.hail.services
 
-import android.annotation.SuppressLint
-import android.app.PendingIntent
 import android.content.Intent
 import android.graphics.drawable.Icon
 import android.os.Build
@@ -12,7 +10,7 @@ import com.aistra.hail.HailApp.Companion.app
 import com.aistra.hail.R
 import com.aistra.hail.app.HailApi
 import com.aistra.hail.app.HailData
-import com.aistra.hail.utils.HTarget
+import com.aistra.hail.receiver.QuickActionReceiver
 
 @RequiresApi(Build.VERSION_CODES.N)
 class QSTileService : TileService() {
@@ -29,7 +27,7 @@ class QSTileService : TileService() {
             updateTile()
             return
         }
-        val intent = Intent(
+        sendBroadcast(Intent(this, QuickActionReceiver::class.java).setAction(
             when (HailData.tileAction) {
                 HailData.ACTION_FREEZE_ALL -> HailApi.ACTION_FREEZE_ALL
                 HailData.ACTION_FREEZE_NON_WHITELISTED -> HailApi.ACTION_FREEZE_NON_WHITELISTED
@@ -37,17 +35,7 @@ class QSTileService : TileService() {
                 HailData.ACTION_LOCK_FREEZE -> HailApi.ACTION_LOCK_FREEZE
                 else -> HailApi.ACTION_UNFREEZE_ALL
             }
-        ).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (HTarget.U) startActivityAndCollapse(
-            PendingIntent.getActivity(
-                this, 0, intent, PendingIntent.FLAG_IMMUTABLE
-            )
-        )
-        else {
-            @Suppress("DEPRECATION")
-            @SuppressLint("StartActivityAndCollapseDeprecated")
-            startActivityAndCollapse(intent)
-        }
+        ))
     }
 
     override fun onTileAdded() {
