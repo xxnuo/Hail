@@ -24,7 +24,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
@@ -36,6 +37,8 @@ import com.aistra.hail.app.AppUsageHistory
 import com.aistra.hail.ui.main.MainFragment
 import com.aistra.hail.ui.theme.AppTheme
 import com.aistra.hail.utils.HPackages
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 
@@ -45,18 +48,21 @@ class UsageStatisticsFragment : MainFragment() {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 AppTheme {
-                    UsageStatisticsScreen(AppUsageHistory.read())
+                    val statistics by produceState<AppUsageHistory.Statistics?>(null) {
+                        value = withContext(Dispatchers.IO) {
+                            AppUsageHistory.readStatistics()
+                        }
+                    }
+                    statistics?.let { UsageStatisticsScreen(it.apps, it.totals) }
                 }
             }
         }
 
     @Composable
-    private fun UsageStatisticsScreen(events: List<AppUsageHistory.Event>) {
-        val stats = remember(events) {
-            events.groupBy(AppUsageHistory.Event::packageName).values
-                .map(::AppStats)
-                .sortedByDescending { it.latestEvent }
-        }
+    private fun UsageStatisticsScreen(
+        stats: List<AppUsageHistory.AppSummary>,
+        totals: AppUsageHistory.Totals
+    ) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -65,8 +71,8 @@ class UsageStatisticsFragment : MainFragment() {
         ) {
             item {
                 Spacer(modifier = Modifier.height(dimensionResource(R.dimen.padding_medium)))
-                if (events.isNotEmpty()) {
-                    Summary(events)
+                if (totals.total > 0) {
+                    Summary(totals)
                     Spacer(modifier = Modifier.height(dimensionResource(R.dimen.padding_medium)))
                 }
             }
@@ -86,28 +92,25 @@ class UsageStatisticsFragment : MainFragment() {
     }
 
     @Composable
-    private fun Summary(events: List<AppUsageHistory.Event>) {
-        val launches = events.count { it.action == AppUsageHistory.Action.LAUNCH }
-        val freezes = events.count { it.action == AppUsageHistory.Action.FREEZE }
-        val unfreezes = events.count { it.action == AppUsageHistory.Action.UNFREEZE }
+    private fun Summary(totals: AppUsageHistory.Totals) {
         OutlinedCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(dimensionResource(R.dimen.padding_medium)),
                 verticalArrangement = Arrangement.spacedBy(dimensionResource(R.dimen.padding_small))
             ) {
                 Text(
-                    text = stringResource(R.string.usage_statistics_total, events.size),
+                    text = stringResource(R.string.usage_statistics_total, totals.total),
                     style = MaterialTheme.typography.titleMedium
                 )
-                Text(stringResource(R.string.usage_statistics_launches, launches))
-                Text(stringResource(R.string.usage_statistics_freezes, freezes))
-                Text(stringResource(R.string.usage_statistics_unfreezes, unfreezes))
+                Text(stringResource(R.string.usage_statistics_launches, totals.launches))
+                Text(stringResource(R.string.usage_statistics_freezes, totals.freezes))
+                Text(stringResource(R.string.usage_statistics_unfreezes, totals.unfreezes))
             }
         }
     }
 
     @Composable
-    private fun AppStatistics(stats: AppStats) {
+    private fun AppStatistics(stats: AppUsageHistory.AppSummary) {
         val name = HPackages.getApplicationInfoOrNull(stats.packageName)?.loadLabel(app.packageManager)?.toString()
             ?: stats.packageName
         OutlinedCard(modifier = Modifier.fillMaxWidth().padding(bottom = dimensionResource(R.dimen.padding_medium))) {
@@ -130,23 +133,6 @@ class UsageStatisticsFragment : MainFragment() {
                 Text(stringResource(R.string.usage_statistics_last_unfreeze, formatTime(stats.lastUnfreeze)))
             }
         }
-    }
-
-    private class AppStats(events: List<AppUsageHistory.Event>) {
-        val packageName = events.first().packageName
-        val launches = events.count { it.action == AppUsageHistory.Action.LAUNCH }
-        val freezes = events.count { it.action == AppUsageHistory.Action.FREEZE }
-        val unfreezes = events.count { it.action == AppUsageHistory.Action.UNFREEZE }
-        val manual = events.count {
-            it.action != AppUsageHistory.Action.LAUNCH && it.method == AppUsageHistory.Method.MANUAL
-        }
-        val auto = events.count {
-            it.action != AppUsageHistory.Action.LAUNCH && it.method == AppUsageHistory.Method.AUTO
-        }
-        val lastLaunch = events.filter { it.action == AppUsageHistory.Action.LAUNCH }.maxOfOrNull { it.timestamp }
-        val lastFreeze = events.filter { it.action == AppUsageHistory.Action.FREEZE }.maxOfOrNull { it.timestamp }
-        val lastUnfreeze = events.filter { it.action == AppUsageHistory.Action.UNFREEZE }.maxOfOrNull { it.timestamp }
-        val latestEvent = events.maxOf { it.timestamp }
     }
 
     private fun formatTime(timestamp: Long?): String = timestamp?.let {

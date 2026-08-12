@@ -18,6 +18,8 @@ material = "1.13.0"
 navigationKtx = "2.9.6"
 pinyin4j = "2.5.1"
 preferenceKtx = "1.2.1"
+room = "2.8.4"
+ksp = "2.3.11"
 shizuku = "13.1.5"
 swiperefreshlayout = "1.2.0"
 workRuntimeKtx = "2.11.0"
@@ -34,6 +36,8 @@ androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx"
 androidx-material-icons-extended = { module = "androidx.compose.material:material-icons-extended" }
 androidx-material3 = { module = "androidx.compose.material3:material3" }
 androidx-preference-ktx = { module = "androidx.preference:preference-ktx", version.ref = "preferenceKtx" }
+androidx-room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
+androidx-room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
 androidx-navigation-ui-ktx = { module = "androidx.navigation:navigation-ui-ktx", version.ref = "navigationKtx" }
 androidx-navigation-fragment-ktx = { module = "androidx.navigation:navigation-fragment-ktx", version.ref = "navigationKtx" }
 androidx-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
@@ -56,3 +60,5 @@ libxposed-api = { module = "io.github.libxposed:api", version.ref = "libxposed" 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "androidGradlePlugin" }
 compose-compiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
+room = { id = "androidx.room", version.ref = "room" }

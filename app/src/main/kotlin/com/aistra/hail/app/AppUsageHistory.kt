@@ -1,20 +1,25 @@
 package com.aistra.hail.app
 
+import androidx.room.Room
+import androidx.room.RoomDatabase
 import com.aistra.hail.HailApp.Companion.app
 import com.aistra.hail.utils.HLog
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 
 object AppUsageHistory {
-    enum class Action(val value: String) {
-        FREEZE("freeze"),
-        UNFREEZE("unfreeze"),
-        LAUNCH("launch")
+    enum class Action(val value: String, internal val code: Int) {
+        FREEZE("freeze", 0),
+        UNFREEZE("unfreeze", 1),
+        LAUNCH("launch", 2)
     }
 
-    enum class Method(val value: String) {
-        MANUAL("manual"),
-        AUTO("auto")
+    enum class Method(val value: String, internal val code: Int) {
+        MANUAL("manual", 0),
+        AUTO("auto", 1),
+        NA("n/a", 2)
     }
 
     data class Event(
@@ -31,8 +36,42 @@ object AppUsageHistory {
             }
     }
 
-    private val lock = Any()
-    private val file get() = File(app.filesDir, "v1/app_usage.jsonl")
+    data class AppSummary(
+        val packageName: String,
+        val launches: Long,
+        val freezes: Long,
+        val unfreezes: Long,
+        val manual: Long,
+        val auto: Long,
+        val lastLaunch: Long?,
+        val lastFreeze: Long?,
+        val lastUnfreeze: Long?,
+        val latestEventId: Long
+    )
+
+    data class Totals(
+        val total: Long,
+        val launches: Long,
+        val freezes: Long,
+        val unfreezes: Long
+    )
+
+    data class Statistics(
+        val apps: List<AppSummary>,
+        val totals: Totals
+    )
+
+    private val executor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "app-usage-db")
+    }
+    private val legacyFile get() = File(app.filesDir, "v1/app_usage.jsonl")
+    private val database by lazy {
+        Room.databaseBuilder(app, AppUsageDatabase::class.java, DATABASE_NAME)
+            .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
+            .build()
+    }
+    private val dao get() = database.usageDao()
+    @Volatile private var legacyMigrated = false
 
     fun record(
         packageNames: Collection<String>,
@@ -40,7 +79,7 @@ object AppUsageHistory {
         method: Method = Method.MANUAL
     ) = record(packageNames, if (frozen) Action.FREEZE else Action.UNFREEZE, method)
 
-    fun recordLaunch(packageName: String) = record(listOf(packageName), Action.LAUNCH)
+    fun recordLaunch(packageName: String) = record(listOf(packageName), Action.LAUNCH, Method.NA)
 
     private fun record(
         packageNames: Collection<String>,
@@ -49,28 +88,73 @@ object AppUsageHistory {
     ) {
         if (packageNames.isEmpty()) return
         val timestamp = System.currentTimeMillis()
-        runCatching {
-            synchronized(lock) {
-                file.parentFile?.mkdirs()
-                file.appendText(packageNames.joinToString(separator = "\n", postfix = "\n") {
-                    JSONObject()
-                        .put(KEY_PACKAGE, it)
-                        .put(KEY_TIMESTAMP, timestamp)
-                        .put(KEY_ACTION, action.value)
-                        .putOpt(KEY_FROZEN, action.takeIf { it != Action.LAUNCH }?.let { it == Action.FREEZE })
-                        .put(KEY_METHOD, method.value)
-                        .toString()
-                })
+        execute(Unit) {
+            database.runInTransaction {
+                packageNames.forEach { persist(Event(it, timestamp, action, method)) }
             }
-        }.onFailure(HLog::e)
+        }
     }
 
-    fun read(): List<Event> = runCatching {
-        synchronized(lock) {
-            if (!file.exists()) return emptyList()
-            file.useLines { lines -> lines.mapNotNull(::parse).toList() }
+    fun readStatistics(): Statistics = execute(Statistics(emptyList(), Totals(0, 0, 0, 0))) {
+        database.runInTransaction(Callable {
+            Statistics(
+                dao.readSummaries().map {
+                    AppSummary(
+                        it.packageName, it.launches, it.freezes, it.unfreezes, it.manual, it.auto,
+                        it.lastLaunch, it.lastFreeze, it.lastUnfreeze, it.latestEventId
+                    )
+                },
+                dao.readTotals().let { Totals(it.total, it.launches, it.freezes, it.unfreezes) }
+            )
+        })
+    }
+
+    private fun persist(event: Event, appIds: MutableMap<String, Long>? = null) {
+        val appId = appIds?.get(event.packageName) ?: dao.findAppId(event.packageName)
+            ?: dao.insertApp(UsageAppEntity(packageName = event.packageName)).let { inserted ->
+                if (inserted != -1L) inserted else checkNotNull(dao.findAppId(event.packageName))
+            }
+        appIds?.put(event.packageName, appId)
+        val eventId = dao.insertEvent(UsageEventEntity(
+            appId = appId,
+            timestamp = event.timestamp,
+            action = event.action.code,
+            method = event.method.code
+        ))
+        dao.insertSummary(UsageSummaryEntity(appId))
+        dao.updateSummary(appId, eventId, event.timestamp, event.action.code, event.method.code)
+    }
+
+    private fun migrateLegacyIfNeeded() {
+        if (legacyMigrated) return
+        val previousResult = dao.getMetadata(LEGACY_MIGRATION_KEY)?.toIntOrNull()
+        val invalidLines = previousResult ?: database.runInTransaction(Callable {
+            val appIds = mutableMapOf<String, Long>()
+            var invalid = 0
+            if (legacyFile.exists()) legacyFile.useLines { lines ->
+                lines.forEach { line ->
+                    if (line.isBlank()) return@forEach
+                    parse(line)?.let { persist(it, appIds) } ?: invalid++
+                }
+            }
+            dao.putMetadata(UsageMetadataEntity(LEGACY_MIGRATION_KEY, invalid.toString()))
+            invalid
+        })
+        legacyMigrated = true
+        if (invalidLines > 0) HLog.e(IllegalStateException("Ignored $invalidLines invalid usage records"))
+        if (legacyFile.exists() && !legacyBackupFile.exists() && !legacyFile.renameTo(legacyBackupFile)) {
+            HLog.e(IllegalStateException("Failed to preserve migrated usage records"))
         }
-    }.onFailure(HLog::e).getOrDefault(emptyList())
+    }
+
+    private val legacyBackupFile get() = File(legacyFile.parentFile, "app_usage.migrated.jsonl")
+
+    private fun <T> execute(default: T, block: () -> T): T = runCatching {
+        executor.submit<T> {
+            migrateLegacyIfNeeded()
+            block()
+        }.get()
+    }.onFailure(HLog::e).getOrDefault(default)
 
     private fun parse(line: String): Event? = runCatching {
         val json = JSONObject(line)
@@ -83,7 +167,10 @@ object AppUsageHistory {
             packageName = json.getString(KEY_PACKAGE),
             timestamp = json.getLong(KEY_TIMESTAMP),
             action = action,
-            method = Method.entries.first { it.value == json.getString(KEY_METHOD) }
+            method = if (action == Action.LAUNCH) Method.NA else {
+                val value = json.optString(KEY_METHOD, Method.MANUAL.value)
+                Method.entries.firstOrNull { it.value == value } ?: Method.MANUAL
+            }
         )
     }.getOrNull()
 
@@ -92,4 +179,6 @@ object AppUsageHistory {
     private const val KEY_ACTION = "action"
     private const val KEY_FROZEN = "frozen"
     private const val KEY_METHOD = "method"
+    private const val DATABASE_NAME = "app_usage.db"
+    private const val LEGACY_MIGRATION_KEY = "jsonl_v1"
 }
