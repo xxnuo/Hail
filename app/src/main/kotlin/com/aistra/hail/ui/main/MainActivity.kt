@@ -68,7 +68,7 @@ class MainActivity : AppCompatActivity(), NavController.OnDestinationChangedList
                 }
             })
         val promptInfo = BiometricPrompt.PromptInfo.Builder().setTitle(getString(R.string.action_biometric))
-            .setSubtitle(getString(R.string.msg_biometric)).setNegativeButtonText(getString(android.R.string.cancel))
+            .setSubtitle(getString(R.string.msg_biometric)).setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL)
             .build()
         biometricPrompt.authenticate(promptInfo)
     }
@@ -141,6 +141,5 @@ class MainActivity : AppCompatActivity(), NavController.OnDestinationChangedList
         if (fab.tag == true) fab.show() else fab.hide()
         invalidateOptionsMenu()
     }
-
     private val NavDestination.isHomeSearchDestination get() = id == R.id.nav_home || id == R.id.nav_permafrost
 }

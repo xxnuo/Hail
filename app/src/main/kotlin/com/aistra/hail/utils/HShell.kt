@@ -95,4 +95,6 @@ object HShell {
     fun setAppRestricted(packageName: String, restricted: Boolean) = execSU(
         "appops set $userArg ${shellQuote(packageName)} RUN_ANY_IN_BACKGROUND ${if (restricted) "ignore" else "allow"}"
     ).first == 0
+    fun grantPermission(packageName: String, permission: String) =
+        execSU("pm grant $userArg ${shellQuote(packageName)} ${shellQuote(permission)}").first == 0
 }

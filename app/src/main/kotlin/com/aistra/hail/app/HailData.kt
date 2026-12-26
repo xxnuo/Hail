@@ -21,7 +21,7 @@ object HailData {
     const val URL_FDROID = "https://f-droid.org/packages/${BuildConfig.APPLICATION_ID}"
     const val URL_ALIPAY = "https://qr.alipay.com/tsx02922ajwj6xekqyd1rbf"
     const val URL_ALIPAY_API = "alipays://platformapi/startapp?saId=10000007&qrcode=$URL_ALIPAY"
-    const val URL_BILIBILI = "https://space.bilibili.com/9261272"
+    const val URL_KOFI = "https://ko-fi.com/aistra0528"
     const val URL_LIBERAPAY = "https://liberapay.com/aistra0528"
     const val URL_PAYPAL = "https://www.paypal.me/aistra0528"
     const val URL_TRANSLATE = "https://hosted.weblate.org/engage/hail/"
@@ -44,6 +44,7 @@ object HailData {
     const val OWNER = "owner_"
     const val DHIZUKU = "dhizuku_"
     const val SU = "su_"
+    const val JAILBREAK = "jailbreak_"
     const val SHIZUKU = "shizuku_"
     const val ISLAND = "island_"
     const val PRIVAPP = "privapp_"
@@ -61,6 +62,7 @@ object HailData {
     const val MODE_SU_DISABLE = SU + DISABLE
     const val MODE_SU_HIDE = SU + HIDE
     const val MODE_SU_SUSPEND = SU + SUSPEND
+    const val MODE_JAILBREAK_DISABLE = JAILBREAK + DISABLE
     const val MODE_DHIZUKU_HIDE = DHIZUKU + HIDE
     const val MODE_DHIZUKU_SUSPEND = DHIZUKU + SUSPEND
     const val MODE_OWNER_HIDE = OWNER + HIDE
@@ -79,6 +81,7 @@ object HailData {
         MODE_SU_DISABLE,
         MODE_SU_HIDE,
         MODE_SU_SUSPEND,
+        MODE_JAILBREAK_DISABLE,
         MODE_DHIZUKU_HIDE,
         MODE_DHIZUKU_SUSPEND,
         MODE_OWNER_HIDE,
