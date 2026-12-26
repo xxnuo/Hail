@@ -11,6 +11,12 @@
     <string name="label_version">版本</string>
     <string name="label_time">安装时间</string>
     <string name="action_usage_statistics">使用统计</string>
+    <string name="title_backup">备份与还原</string>
+    <string name="action_export_backup">导出设置和数据</string>
+    <string name="action_import_backup">导入设置和数据</string>
+    <string name="msg_import_backup">这将覆盖当前设置、应用列表、标签和使用统计。</string>
+    <string name="msg_backup_exported">备份已导出</string>
+    <string name="msg_backup_imported">备份已还原</string>
     <string name="title_usage_statistics">使用统计</string>
     <string name="usage_statistics_empty">暂无使用数据</string>
     <string name="usage_statistics_total">事件总数：%d</string>

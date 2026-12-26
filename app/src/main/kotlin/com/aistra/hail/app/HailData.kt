@@ -9,6 +9,7 @@ import com.aistra.hail.utils.HFiles
 import com.aistra.hail.utils.HPackages
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 object HailData {
     const val URL_WHY_FREE_SOFTWARE = "https://www.gnu.org/philosophy/free-software-even-more-important.html"
@@ -162,23 +163,7 @@ object HailData {
     private val tagsPath = "$dir/tags.json"
 
     val checkedList: MutableList<AppInfo> by lazy {
-        mutableListOf<AppInfo>().apply {
-            runCatching {
-                val json = JSONArray(HFiles.read(appsPath))
-                for (i in 0 until json.length()) {
-                    add(with(json.getJSONObject(i)) {
-                        AppInfo(
-                            packageName = getString(KEY_PACKAGE),
-                            pinned = optBoolean(KEY_PINNED),
-                            whitelisted = optBoolean(KEY_WHITELISTED),
-                            tagIdList = optJSONArray(KEY_TAGS)?.let {
-                                MutableList(it.length()) { index -> it.getInt(index) }
-                            } ?: mutableListOf(optInt(KEY_TAG))
-                        )
-                    })
-                }
-            }
-        }
+        runCatching { loadApps(File(appsPath)) }.getOrDefault(emptyList()).toMutableList()
     }
 
     fun isChecked(packageName: String): Boolean = checkedList.any { it.packageName == packageName }
@@ -221,16 +206,32 @@ object HailData {
     }
 
     val tags: MutableList<Pair<String, Int>> by lazy {
-        mutableListOf<Pair<String, Int>>().apply {
-            runCatching {
-                val json = JSONArray(HFiles.read(tagsPath))
-                for (i in 0 until json.length()) {
-                    add(with(json.getJSONObject(i)) { getString(KEY_TAG) to getInt(KEY_ID) })
-                }
-            }.onFailure {
-                add(app.getString(R.string.label_default) to 0)
-            }
+        loadTagsOrDefault()
+    }
+
+    fun reloadFiles() {
+        checkedList.apply {
+            clear()
+            addAll(runCatching { loadApps(File(appsPath)) }.getOrDefault(emptyList()))
         }
+        tags.apply {
+            clear()
+            addAll(loadTagsOrDefault())
+        }
+    }
+
+    fun validateFiles(directory: File) {
+        val apps = File(directory, "apps.json").takeIf(File::exists)?.let(::loadApps).orEmpty()
+        val tags = File(directory, "tags.json").takeIf(File::exists)?.let(::loadTags)
+            ?: listOf(app.getString(R.string.label_default) to 0)
+        require(tags.isNotEmpty() && tags.first().second == 0) { "Invalid tags" }
+        require(tags.map { it.first }.toSet().size == tags.size) { "Duplicate tag name" }
+        val tagIds = tags.map { it.second }.toSet()
+        require(tagIds.size == tags.size) { "Duplicate tag id" }
+        require(apps.map { it.packageName }.toSet().size == apps.size) { "Duplicate app" }
+        require(apps.all {
+            it.packageName.isNotBlank() && it.tagIdList.isNotEmpty()
+        }) { "Invalid app data" }
     }
 
     fun saveTags() {
@@ -246,4 +247,31 @@ object HailData {
     fun changeAppsSort(sort: String) = sp.edit { putString(SORT_BY, sort) }
 
     fun changeAppsFilter(filter: String, enabled: Boolean) = sp.edit { putBoolean(filter, enabled) }
+
+    private fun loadApps(file: File): List<AppInfo> {
+        val json = JSONArray(file.readText())
+        return List(json.length()) { index ->
+            with(json.getJSONObject(index)) {
+                AppInfo(
+                    packageName = getString(KEY_PACKAGE),
+                    pinned = optBoolean(KEY_PINNED),
+                    whitelisted = optBoolean(KEY_WHITELISTED),
+                    tagIdList = optJSONArray(KEY_TAGS)?.let {
+                        MutableList(it.length()) { tagIndex -> it.getInt(tagIndex) }
+                    } ?: mutableListOf(optInt(KEY_TAG))
+                )
+            }
+        }
+    }
+
+    private fun loadTags(file: File): List<Pair<String, Int>> {
+        val json = JSONArray(file.readText())
+        return List(json.length()) { index ->
+            with(json.getJSONObject(index)) { getString(KEY_TAG) to getInt(KEY_ID) }
+        }
+    }
+
+    private fun loadTagsOrDefault(): MutableList<Pair<String, Int>> = runCatching {
+        loadTags(File(tagsPath)).toMutableList()
+    }.getOrElse { mutableListOf(app.getString(R.string.label_default) to 0) }
 }

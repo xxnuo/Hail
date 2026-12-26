@@ -2,6 +2,7 @@ package com.aistra.hail.ui.settings
 
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.view.*
@@ -40,6 +41,7 @@ import androidx.lifecycle.lifecycleScope
 import com.aistra.hail.HailApp.Companion.app
 import com.aistra.hail.R
 import com.aistra.hail.app.AppManager
+import com.aistra.hail.app.AppBackup
 import com.aistra.hail.app.HailApi
 import com.aistra.hail.app.HailData
 import com.aistra.hail.databinding.DialogInputBinding
@@ -51,6 +53,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textview.MaterialTextView
 import com.rosan.dhizuku.api.Dhizuku
 import com.rosan.dhizuku.api.DhizukuRequestPermissionListener
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.channels.trySendBlocking
@@ -60,9 +63,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.zhanghai.compose.preference.*
 import rikka.shizuku.Shizuku
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class SettingsFragment : MainFragment(), MenuProvider {
     private val requestPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    private val exportBackup = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri -> uri?.let { runBackupOperation(operation = { exportBackup(it) }) } }
+    private val importBackup = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> uri?.let(::confirmRestore) }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         val menuHost = requireActivity() as MenuHost
@@ -249,6 +261,23 @@ class SettingsFragment : MainFragment(), MenuProvider {
                 icon = Icons.Outlined.NotificationsActive
             )
             horizontalDivider()
+            preferenceCategory(key = "backup", title = { Text(text = stringResource(R.string.title_backup)) })
+            preference(
+                key = "export_backup",
+                title = { Text(text = stringResource(R.string.action_export_backup)) },
+                icon = { Icon(imageVector = Icons.Outlined.UploadFile, contentDescription = null) },
+                onClick = {
+                    val date = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())
+                    exportBackup.launch("Hail-$date.hail-backup.zip")
+                }
+            )
+            preference(
+                key = "import_backup",
+                title = { Text(text = stringResource(R.string.action_import_backup)) },
+                icon = { Icon(imageVector = Icons.Outlined.DownloadForOffline, contentDescription = null) },
+                onClick = { importBackup.launch(arrayOf("application/zip", "application/octet-stream")) }
+            )
+            horizontalDivider()
             preferenceCategory(key = "shortcuts", title = { Text(text = stringResource(R.string.title_shortcuts)) })
             preference(
                 key = "add_pin_shortcut",
@@ -360,6 +389,65 @@ class SettingsFragment : MainFragment(), MenuProvider {
     private fun resetDynamicShortcuts() {
         HShortcuts.removeAllDynamicShortcuts()
         HShortcuts.addDynamicShortcutAction(HailData.dynamicShortcutAction)
+    }
+
+    private fun confirmRestore(uri: Uri) {
+        MaterialAlertDialogBuilder(requireActivity())
+            .setTitle(R.string.action_import_backup)
+            .setMessage(R.string.msg_import_backup)
+            .setPositiveButton(R.string.action_continue) { _, _ ->
+                runBackupOperation(operation = { importBackup(uri) }, onSuccess = ::finishRestore)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun runBackupOperation(operation: suspend () -> Unit, onSuccess: () -> Unit = {}) {
+        lifecycleScope.launch {
+            val host = requireActivity()
+            val dialog = MaterialAlertDialogBuilder(requireActivity())
+                .setView(R.layout.dialog_progress)
+                .setCancelable(false)
+                .show()
+            var succeeded = false
+            try {
+                operation()
+                succeeded = true
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                HLog.e(error)
+                HUI.showToast(R.string.operation_failed, error.localizedMessage ?: "Unknown", true)
+            } finally {
+                dialog.dismiss()
+            }
+            if (succeeded) host.window.decorView.post {
+                if (isAdded && !host.isFinishing && !host.isDestroyed) onSuccess()
+            }
+        }
+    }
+
+    private suspend fun exportBackup(uri: Uri) = withContext(Dispatchers.IO) {
+        requireNotNull(app.contentResolver.openOutputStream(uri, "rwt")).use {
+            AppBackup.export(it)
+        }
+        withContext(Dispatchers.Main) { HUI.showToast(R.string.msg_backup_exported) }
+    }
+
+    private suspend fun importBackup(uri: Uri) = withContext(Dispatchers.IO) {
+        requireNotNull(app.contentResolver.openInputStream(uri)).use {
+            AppBackup.restore(it)
+        }
+    }
+
+    private fun finishRestore() {
+        val activity = requireActivity()
+        AppIconCache.clear()
+        if (HailData.biometricLogin) HShortcuts.removeAllDynamicShortcuts() else resetDynamicShortcuts()
+        app.setAutoFreezeService()
+        HUI.showToast(R.string.msg_backup_imported)
+        app.setAppTheme(HailData.appTheme)
+        activity.recreate()
     }
 
     private fun iconPackName(pack: String): String = if (pack == HailData.ACTION_NONE) getString(R.string.action_none)

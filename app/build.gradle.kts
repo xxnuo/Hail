@@ -119,4 +119,5 @@ dependencies {
     implementation(libs.hiddenapibypass)
     ksp(libs.androidx.room.compiler)
     compileOnly(libs.libxposed.api)
+    testImplementation("junit:junit:4.13.2")
 }

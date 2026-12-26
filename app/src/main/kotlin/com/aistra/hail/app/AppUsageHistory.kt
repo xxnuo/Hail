@@ -1,11 +1,14 @@
 package com.aistra.hail.app
 
+import android.system.Os
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import com.aistra.hail.HailApp.Companion.app
 import com.aistra.hail.utils.HLog
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 
@@ -65,12 +68,8 @@ object AppUsageHistory {
         Thread(runnable, "app-usage-db")
     }
     private val legacyFile get() = File(app.filesDir, "v1/app_usage.jsonl")
-    private val database by lazy {
-        Room.databaseBuilder(app, AppUsageDatabase::class.java, DATABASE_NAME)
-            .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
-            .build()
-    }
-    private val dao get() = database.usageDao()
+    private var database: AppUsageDatabase? = null
+    private val dao get() = database().usageDao()
     @Volatile private var legacyMigrated = false
 
     fun record(
@@ -89,14 +88,14 @@ object AppUsageHistory {
         if (packageNames.isEmpty()) return
         val timestamp = System.currentTimeMillis()
         execute(Unit) {
-            database.runInTransaction {
+            database().runInTransaction {
                 packageNames.forEach { persist(Event(it, timestamp, action, method)) }
             }
         }
     }
 
     fun readStatistics(): Statistics = execute(Statistics(emptyList(), Totals(0, 0, 0, 0))) {
-        database.runInTransaction(Callable {
+        database().runInTransaction(Callable {
             Statistics(
                 dao.readSummaries().map {
                     AppSummary(
@@ -107,6 +106,54 @@ object AppUsageHistory {
                 dao.readTotals().let { Totals(it.total, it.launches, it.freezes, it.unfreezes) }
             )
         })
+    }
+
+    internal fun exportDatabase(target: File): Boolean = execute(false) {
+        checkpoint()
+        copyDatabase(app.getDatabasePath(DATABASE_NAME), target)
+        true
+    }
+
+    internal fun importDatabase(source: File): Boolean = execute(false) {
+        require(source.isFile && source.length() > 0) { "Invalid usage database" }
+        checkpoint()
+
+        val target = app.getDatabasePath(DATABASE_NAME)
+        val temporary = File(target.parentFile, "$DATABASE_NAME.restore")
+        val previous = File(target.parentFile, "$DATABASE_NAME.previous")
+        temporary.delete()
+        previous.delete()
+        if (!source.renameTo(temporary)) copyDatabase(source, temporary)
+
+        database?.close()
+        database = null
+        legacyMigrated = false
+        File("${target.path}-wal").delete()
+        File("${target.path}-shm").delete()
+        var previousReady = false
+        var importedReady = false
+        try {
+            Os.rename(target.path, previous.path)
+            previousReady = true
+            Os.rename(temporary.path, target.path)
+            importedReady = true
+            val imported = openDatabase()
+            database = imported
+            previous.delete()
+            true
+        } catch (error: Throwable) {
+            database?.close()
+            database = null
+            if (previousReady && importedReady) {
+                target.delete()
+                File("${target.path}-wal").delete()
+                File("${target.path}-shm").delete()
+            }
+            if (previousReady && previous.exists()) restoreDatabase(previous, target)
+            throw error
+        } finally {
+            temporary.delete()
+        }
     }
 
     private fun persist(event: Event, appIds: MutableMap<String, Long>? = null) {
@@ -128,7 +175,7 @@ object AppUsageHistory {
     private fun migrateLegacyIfNeeded() {
         if (legacyMigrated) return
         val previousResult = dao.getMetadata(LEGACY_MIGRATION_KEY)?.toIntOrNull()
-        val invalidLines = previousResult ?: database.runInTransaction(Callable {
+        val invalidLines = previousResult ?: database().runInTransaction(Callable {
             val appIds = mutableMapOf<String, Long>()
             var invalid = 0
             if (legacyFile.exists()) legacyFile.useLines { lines ->
@@ -155,6 +202,58 @@ object AppUsageHistory {
             block()
         }.get()
     }.onFailure(HLog::e).getOrDefault(default)
+
+    private fun database(): AppUsageDatabase = database ?: run {
+        val target = app.getDatabasePath(DATABASE_NAME)
+        val previous = File(target.parentFile, "$DATABASE_NAME.previous")
+        if (!target.exists() && previous.exists()) restoreDatabase(previous, target)
+        val opened = runCatching { openDatabase() }.getOrElse { error ->
+            if (!previous.exists()) throw error
+            target.delete()
+            File("${target.path}-wal").delete()
+            File("${target.path}-shm").delete()
+            restoreDatabase(previous, target)
+            openDatabase()
+        }
+        previous.delete()
+        opened.also { database = it }
+    }
+
+    private fun createDatabase(): AppUsageDatabase = Room.databaseBuilder(
+        app, AppUsageDatabase::class.java, DATABASE_NAME
+    ).setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING).build()
+
+    private fun openDatabase(): AppUsageDatabase = createDatabase().also {
+        try {
+            check(it.openHelper.writableDatabase.isDatabaseIntegrityOk) { "Invalid usage database" }
+        } catch (error: Throwable) {
+            it.close()
+            throw error
+        }
+    }
+
+    private fun checkpoint() {
+        database().openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { cursor ->
+            check(!cursor.moveToFirst() || cursor.getInt(0) == 0) { "Usage database is busy" }
+        }
+    }
+
+    private fun copyDatabase(source: File, target: File) {
+        target.parentFile?.mkdirs()
+        FileInputStream(source).use { input ->
+            FileOutputStream(target).use { output ->
+                input.copyTo(output)
+                output.fd.sync()
+            }
+        }
+    }
+
+    private fun restoreDatabase(previous: File, target: File) {
+        runCatching { Os.rename(previous.path, target.path) }.getOrElse {
+            copyDatabase(previous, target)
+            previous.delete()
+        }
+    }
 
     private fun parse(line: String): Event? = runCatching {
         val json = JSONObject(line)

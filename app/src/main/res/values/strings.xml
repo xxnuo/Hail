@@ -11,6 +11,12 @@
     <string name="label_version">Version</string>
     <string name="label_time">Install time</string>
     <string name="action_usage_statistics">Usage statistics</string>
+    <string name="title_backup">Backup and restore</string>
+    <string name="action_export_backup">Export settings and data</string>
+    <string name="action_import_backup">Import settings and data</string>
+    <string name="msg_import_backup">This will replace the current settings, app list, tags, and usage statistics.</string>
+    <string name="msg_backup_exported">Backup exported</string>
+    <string name="msg_backup_imported">Backup restored</string>
     <string name="title_usage_statistics">Usage statistics</string>
     <string name="usage_statistics_empty">No usage data</string>
     <string name="usage_statistics_total">Total events: %d</string>
