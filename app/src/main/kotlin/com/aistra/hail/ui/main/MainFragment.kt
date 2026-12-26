@@ -9,6 +9,8 @@ import android.widget.EditText
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.widget.SearchView
 import androidx.core.content.getSystemService
+import androidx.core.view.doOnLayout
+import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
@@ -36,6 +38,9 @@ abstract class MainFragment : Fragment() {
     private var t9InsetTarget: View? = null
     private var t9AppliedPadding = 0
     private var t9BackCallback: OnBackPressedCallback? = null
+    private var t9BoundEditText: EditText? = null
+    private var t9FocusListener: View.OnFocusChangeListener? = null
+    private var t9LifecycleObserver: DefaultLifecycleObserver? = null
 
     protected fun setupT9EditText(
         editText: EditText,
@@ -121,16 +126,17 @@ abstract class MainFragment : Fragment() {
         setT9DigitFilter(editText, true)
 
         fun activate() {
+            if (!HailData.nineKeySearch || !isAdded || view == null) return
             t9Owner = ownerView
             t9InsetTarget = insetTarget
             hideSystemKeyboard(editText)
             activity.t9Keyboard.onDigitClick = { digit ->
-                if (t9Owner == ownerView && viewLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                if (t9Owner == ownerView && view != null && viewLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                     appendDigit(digit)
                 }
             }
             activity.t9Keyboard.onBackspaceClick = {
-                if (t9Owner == ownerView && viewLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                if (t9Owner == ownerView && view != null && viewLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                     backspace()
                 }
             }
@@ -141,53 +147,73 @@ abstract class MainFragment : Fragment() {
             activity.t9Keyboard.showKeyboard()
             activity.fab.hide()
             backCallback.isEnabled = true
-            applyT9PaddingAfterLayout()
+            applyT9PaddingAfterLayout(ownerView)
         }
 
-        editText.setOnClickListener { activate() }
-        editText.setOnFocusChangeListener { _, hasFocus ->
+        val focusListener = View.OnFocusChangeListener { _, hasFocus ->
             if (hasFocus) activate()
         }
-        viewLifecycleOwner.lifecycle.addObserver(object : DefaultLifecycleObserver {
+        t9BoundEditText = editText
+        t9FocusListener = focusListener
+        editText.setOnClickListener { activate() }
+        editText.onFocusChangeListener = focusListener
+        t9LifecycleObserver?.let(viewLifecycleOwner.lifecycle::removeObserver)
+        t9LifecycleObserver = object : DefaultLifecycleObserver {
             override fun onPause(owner: LifecycleOwner) {
                 hideT9Keyboard(ownerView)
             }
 
             override fun onDestroy(owner: LifecycleOwner) {
                 hideT9Keyboard(ownerView)
+                unbindT9Listeners(editText)
             }
-        })
+        }.also(viewLifecycleOwner.lifecycle::addObserver)
         return ::activate
+    }
+
+    private fun unbindT9Listeners(editText: EditText) {
+        if (editText.onFocusChangeListener === t9FocusListener) {
+            editText.setOnClickListener(null)
+            editText.onFocusChangeListener = null
+        }
+        if (t9BoundEditText === editText) {
+            t9BoundEditText = null
+            t9FocusListener = null
+        }
     }
 
     private fun hideT9Keyboard(owner: View) {
         if (t9Owner != owner) return
-        activity.t9Keyboard.hideKeyboard()
-        activity.t9Keyboard.onDigitClick = null
-        activity.t9Keyboard.onBackspaceClick = null
-        activity.t9Keyboard.onHideClick = null
+        val host = getActivity() as? MainActivity
+        host?.t9Keyboard?.run {
+            hideKeyboard()
+            onDigitClick = null
+            onBackspaceClick = null
+            onHideClick = null
+        }
         t9BackCallback?.isEnabled = false
         applyT9Padding(0)
         t9Owner = null
         t9InsetTarget = null
-        if (activity.fab.tag == true) activity.fab.show()
+        if (host?.fab?.tag == true) host.fab.show()
     }
 
     protected fun hideT9KeyboardFor(owner: View) {
         hideT9Keyboard(owner)
     }
 
-    private fun applyT9PaddingAfterLayout() {
-        activity.t9Keyboard.post {
-            if (activity.t9Keyboard.visibility == View.VISIBLE) {
-                applyT9Padding(activity.t9Keyboard.height)
+    private fun applyT9PaddingAfterLayout(ownerView: View) {
+        val keyboard = activity.t9Keyboard
+        keyboard.doOnLayout {
+            if (t9Owner == ownerView && keyboard.isVisible) {
+                applyT9Padding(keyboard.height)
             }
         }
     }
 
     private fun applyT9Padding(keyboardHeight: Int) {
         val target = t9InsetTarget ?: return
-        val basePadding = target.paddingBottom - t9AppliedPadding
+        val basePadding = (target.paddingBottom - t9AppliedPadding).coerceAtLeast(0)
         t9AppliedPadding = keyboardHeight
         target.setPadding(target.paddingLeft, target.paddingTop, target.paddingRight, basePadding + keyboardHeight)
     }
@@ -197,6 +223,19 @@ abstract class MainFragment : Fragment() {
     }
 
     private fun resetSystemInput(editText: EditText) {
+        hideT9Keyboard(editText)
+        t9BackCallback?.remove()
+        t9BackCallback = null
+        t9LifecycleObserver?.let {
+            if (view != null) viewLifecycleOwner.lifecycle.removeObserver(it)
+        }
+        t9LifecycleObserver = null
+        editText.setOnClickListener(null)
+        editText.onFocusChangeListener = null
+        if (t9BoundEditText === editText) {
+            t9BoundEditText = null
+            t9FocusListener = null
+        }
         editText.inputType = InputType.TYPE_CLASS_TEXT
         editText.showSoftInputOnFocus = true
         setT9DigitFilter(editText, false)

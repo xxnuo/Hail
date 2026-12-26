@@ -19,6 +19,7 @@ class HomeFragment : MainFragment() {
     val selectedList: MutableList<AppInfo> = mutableListOf()
     private var _binding: FragmentHomeBinding? = null
     val binding get() = _binding!!
+    val bindingOrNull get() = _binding
     private val permafrost get() = arguments?.getBoolean(ARG_PERMAFROST) == true
 
     override fun onCreateView(

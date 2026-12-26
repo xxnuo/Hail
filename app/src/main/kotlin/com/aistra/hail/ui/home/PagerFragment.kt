@@ -61,6 +61,7 @@ import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.tabs.TabLayout
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -83,17 +84,20 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
     private var pendingCurrentListUpdate = false
     private var searchTextWatcher: TextWatcher? = null
     private var searchBackCallback: OnBackPressedCallback? = null
+    private var letterPickerOverlay: View? = null
+    private var letterPickerBackCallback: OnBackPressedCallback? = null
     private var homeMenu: Menu? = null
     private var updateCurrentListJob: Job? = null
     private var updateCurrentListGeneration = 0
     private var multiselect: Boolean
         set(value) {
-            (parentFragment as HomeFragment).multiselect = value
+            (parentFragment as? HomeFragment)?.multiselect = value
         }
-        get() = (parentFragment as HomeFragment).multiselect
+        get() = (parentFragment as? HomeFragment)?.multiselect ?: false
     private val selectedList get() = (parentFragment as HomeFragment).selectedList
-    private val tabs: TabLayout? get() = (parentFragment as? HomeFragment)?.binding?.tabs
-    private val adapter: HomeAdapter? get() = (parentFragment as? HomeFragment)?.binding?.pager?.adapter as? HomeAdapter
+    private val homeBinding get() = (parentFragment as? HomeFragment)?.bindingOrNull
+    private val tabs: TabLayout? get() = homeBinding?.tabs
+    private val adapter: HomeAdapter? get() = homeBinding?.pager?.adapter as? HomeAdapter
     private val tag: Pair<String, Int>?
         get() = if (permafrost) HailData.tags.firstOrNull()
         else tabs?.let { HailData.tags.getOrNull(it.selectedTabPosition) }
@@ -140,7 +144,7 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
                             reboundFromTailSpacer()
                             hideFastScrollers()
                             activity.fab.run {
-                                postDelayed({ if (this.tag == true) show() }, 1000)
+                                postDelayed({ if (this.tag == true && !activity.t9Keyboard.isVisible) show() }, 1000)
                             }
                         }
 
@@ -171,6 +175,7 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
         val maxTranslation = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 56f, resources.displayMetrics)
         var startX = 0f
         var startY = 0f
+        var downAtTop = false
         var pulling = false
 
         fun pullDistance(y: Float) = (y - startY - touchSlop).coerceAtLeast(0f)
@@ -180,6 +185,7 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
         }
 
         fun resetPull() {
+            downAtTop = false
             pulling = false
             recyclerView.animate().translationY(0f).setDuration(160L).start()
         }
@@ -191,6 +197,7 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
                     MotionEvent.ACTION_DOWN -> {
                         startX = e.x
                         startY = e.y
+                        downAtTop = !rv.canScrollVertically(-1)
                         pulling = false
                         rv.animate().cancel()
                     }
@@ -198,7 +205,7 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
                     MotionEvent.ACTION_MOVE -> {
                         val dy = e.y - startY
                         val dx = e.x - startX
-                        if (!rv.canScrollVertically(-1) && dy > touchSlop && dy > kotlin.math.abs(dx)) {
+                        if (downAtTop && !rv.canScrollVertically(-1) && dy > touchSlop && dy > kotlin.math.abs(dx)) {
                             pulling = true
                             rv.parent.requestDisallowInterceptTouchEvent(true)
                             applyPull(pullDistance(e.y))
@@ -262,6 +269,8 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
         super.onResume()
         updateCurrentList()
         updateBarTitle()
+        searchBackCallback?.isEnabled = query.isNotEmpty()
+        homeBinding?.pager?.isUserInputEnabled = query.isEmpty()
         activity.appbar.setLiftOnScrollTargetView(binding.recyclerView)
         if (!permafrost) {
             tabs?.let { tabLayout ->
@@ -289,12 +298,19 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
         val spanCount = (binding.recyclerView.layoutManager as? GridLayoutManager)?.spanCount ?: 1
         val tailSpacerHeight = binding.recyclerView.height.takeIf { height -> height > 0 }
             ?: resources.displayMetrics.heightPixels
+        val appsSnapshot = HailData.checkedListSnapshot()
         updateCurrentListJob?.cancel()
         updateCurrentListJob = viewLifecycleOwner.lifecycleScope.launch {
             val result = withContext(Dispatchers.Default) {
-                HailData.removeUninstalledApps()
-                val apps = HailData.checkedList.toList()
-                buildCurrentList(apps, tagId, queryText, nineKeySearch, permafrost)
+                val uninstalled = appsSnapshot.map { it.packageName }.distinct()
+                    .filterTo(mutableSetOf()) { HPackages.isAppUninstalled(it) }
+                val activeApps = if (uninstalled.isEmpty()) appsSnapshot
+                else appsSnapshot.filterNot { it.packageName in uninstalled }
+                val built = buildCurrentList(activeApps, tagId, queryText, nineKeySearch, permafrost)
+                built.copy(uninstalled = uninstalled)
+            }
+            if (result.uninstalled.isNotEmpty()) {
+                HailData.removePackages(result.uninstalled)
             }
             if (generation != updateCurrentListGeneration || _binding == null) return@launch
             binding.empty.isVisible = result.entries.isEmpty()
@@ -304,10 +320,11 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
                 spanCount,
                 tailSpacerRows = 1,
                 tailSpacerHeight = tailSpacerHeight
-            )
+            ) {
+                if (_binding != null) updateFastScroller()
+            }
             pagerAdapter.setSectionHeaderAlignEnd(fastScrollerPlacement == AlphabetFastScroller.Placement.START)
             AppStateCache.primeAsync(result.packages)
-            updateFastScroller()
             app.setAutoFreezeService()
         }
     }
@@ -361,7 +378,8 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
 
     private data class CurrentListResult(
         val entries: List<PagerAdapter.AppEntry>,
-        val packages: List<String>
+        val packages: List<String>,
+        val uninstalled: Set<String> = emptySet()
     )
 
     private fun updateStateSnapshot(changedPackages: Collection<String>? = null) {
@@ -380,7 +398,7 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
     private fun scrollToLetter(letter: Char) {
         val position = if (letter == '#') pagerAdapter.firstUnletteredAppPosition() else fastScrollPositions[letter]
         if (position == null || position == RecyclerView.NO_POSITION) return
-        pagerAdapter.setActiveLetter(letter)
+        pagerAdapter.setActiveLetter(null)
         binding.recyclerView.stopScroll()
         (binding.recyclerView.layoutManager as? GridLayoutManager)?.scrollToPositionWithOffset(position, 0)
         activity.fab.hide()
@@ -431,6 +449,7 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
     }
 
     private fun showLetterPicker(currentLetter: Char) {
+        if (letterPickerOverlay != null) return
         val available = fastScrollPositions.keys
         val hasUnlettered = pagerAdapter.firstUnletteredAppPosition() != RecyclerView.NO_POSITION
         val overlay = FrameLayout(requireContext()).apply {
@@ -441,14 +460,17 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
                     230
                 )
             )
+            isClickable = true
+            isFocusable = true
             alpha = 0f
+            setOnClickListener { dismissLetterPicker() }
         }
         val scroll = ScrollView(requireContext()).apply {
             layoutParams = FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)
             overScrollMode = View.OVER_SCROLL_NEVER
             isVerticalScrollBarEnabled = false
             isFillViewport = true
-            setOnClickListener { (overlay.parent as? ViewGroup)?.removeView(overlay) }
+            setOnClickListener { dismissLetterPicker() }
         }
         val container = LinearLayout(requireContext()).apply {
             layoutParams = FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply {
@@ -466,6 +488,7 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
                 resources.getDimensionPixelSize(R.dimen.padding_medium),
                 resources.getDimensionPixelSize(R.dimen.padding_large)
             )
+            setOnClickListener { dismissLetterPicker() }
         }
         val cellHeight = resources.getDimensionPixelSize(R.dimen.letter_picker_cell_size)
         val cellMargin = resources.getDimensionPixelSize(R.dimen.padding_extra_small)
@@ -509,7 +532,7 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
                 }
                 onClick?.let {
                     setOnClickListener {
-                        (overlay.parent as? ViewGroup)?.removeView(overlay)
+                        dismissLetterPicker()
                         it()
                     }
                 }
@@ -532,7 +555,25 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
         scroll.addView(container)
         overlay.addView(scroll)
         binding.root.addView(overlay)
+        letterPickerOverlay = overlay
+        letterPickerBackCallback?.remove()
+        letterPickerBackCallback = object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                dismissLetterPicker()
+            }
+        }.also {
+            requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, it)
+        }
         overlay.animate().alpha(1f).setDuration(140L).start()
+    }
+
+    private fun dismissLetterPicker() {
+        letterPickerOverlay?.let { overlay ->
+            (overlay.parent as? ViewGroup)?.removeView(overlay)
+        }
+        letterPickerOverlay = null
+        letterPickerBackCallback?.remove()
+        letterPickerBackCallback = null
     }
 
     private fun setupFastScroller(view: AlphabetFastScroller, placement: AlphabetFastScroller.Placement) {
@@ -586,7 +627,7 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
         if (multiselect) {
             if (info in selectedList) selectedList.remove(info)
             else selectedList.add(info)
-            updateCurrentList()
+            pagerAdapter.refreshSelection(info.packageName)
             updateBarTitle()
             return
         }
@@ -721,15 +762,16 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
     }
 
     private fun onMultiSelect() {
+        val selected = selectedList.toList()
         MaterialAlertDialogBuilder(activity).setTitle(
             getString(
-                R.string.msg_selected, selectedList.size.toString()
+                R.string.msg_selected, selected.size.toString()
             )
         ).setItems(
             intArrayOf(
                 R.string.action_freeze,
                 R.string.action_unfreeze,
-                R.string.action_whitelist,
+                if (permafrost) R.string.action_remove_whitelist else R.string.action_whitelist,
                 R.string.action_tag_set,
                 R.string.action_export_clipboard,
                 R.string.action_remove_home,
@@ -738,15 +780,15 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
         ) { _, which ->
             when (which) {
                 0 -> {
-                    setListFrozen(true, selectedList, updateList = false) { deselect() }
+                    setListFrozen(true, selected, updateList = false, skipWhitelisted = false) { deselect() }
                 }
 
                 1 -> {
-                    setListFrozen(false, selectedList, updateList = false) { deselect() }
+                    setListFrozen(false, selected, updateList = false, skipWhitelisted = false) { deselect() }
                 }
 
                 2 -> {
-                    selectedList.forEach { it.whitelisted = true }
+                    selected.forEach { it.whitelisted = !permafrost }
                     HailData.saveApps()
                     deselect()
                 }
@@ -754,19 +796,18 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
                 3 -> triStateTagDialog()
 
                 4 -> {
-                    exportToClipboard(selectedList)
+                    exportToClipboard(selected)
                     deselect()
                 }
 
                 5 -> {
-                    selectedList.forEach { removeCheckedApp(it.packageName, false) }
+                    selected.forEach { removeCheckedApp(it.packageName, false) }
                     HailData.saveApps()
                     deselect()
                 }
 
                 6 -> {
-                    val selected = selectedList.toList()
-                    setListFrozen(false, selected, updateList = false) {
+                    setListFrozen(false, selected, updateList = false, skipWhitelisted = false) {
                         selected.forEach {
                             if (AppStateCache.stateOf(it.packageName) != AppInfo.State.FROZEN) removeCheckedApp(
                                 it.packageName,
@@ -881,7 +922,7 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
 
     private fun setListFrozen(
         frozen: Boolean,
-        list: List<AppInfo> = HailData.checkedList,
+        list: List<AppInfo> = HailData.checkedListSnapshot(),
         updateList: Boolean = true,
         skipWhitelisted: Boolean = true,
         onDone: (() -> Unit)? = null
@@ -901,7 +942,7 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
         }
         val targetList = list.filterNot { skipWhitelisted && it.whitelisted }
         viewLifecycleOwner.lifecycleScope.launch {
-            val result = runCatching {
+            val result = try {
                 withContext(Dispatchers.IO) {
                     val targetState = if (frozen) AppInfo.State.FROZEN else AppInfo.State.UNFROZEN
                     val filtered = targetList.filter {
@@ -914,10 +955,13 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
                     }
                     AppManager.setListFrozenResult(frozen, filtered, skipWhitelisted)
                 }
-            }.getOrElse {
-                HLog.e(it)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                HLog.e(e)
                 null
             }
+            if (_binding == null) return@launch
             when (val toastArg = result?.toastArg) {
                 null -> HUI.showToast(R.string.permission_denied)
                 else -> {
@@ -930,9 +974,9 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
                     HUI.showToast(
                         if (frozen) R.string.msg_freeze else R.string.msg_unfreeze, toastArg
                     )
+                    onDone?.invoke()
                 }
             }
-            onDone?.invoke()
         }
     }
 
@@ -963,7 +1007,7 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
                     val oldTagId = HailData.tags[position].second
                     HailData.tags[position] = tagName to if (defaultTab) 0 else tagId
                     if (!defaultTab) {
-                        pagerAdapter.appList.forEach {
+                        HailData.checkedListSnapshot().forEach {
                             val index = it.tagIdList.indexOf(oldTagId)
                             if (index != -1) it.tagIdList[index] = tagId
                         }
@@ -977,9 +1021,10 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
                 if (list != null || position <= 0 || position !in HailData.tags.indices) return@apply
                 setNeutralButton(R.string.action_tag_remove) { _, _ ->
                     val tagIdToRemove = HailData.tags[position].second
-                    pagerAdapter.appList.forEach {
+                    HailData.checkedListSnapshot().forEach {
                         if (it.tagIdList.remove(tagIdToRemove) && it.tagIdList.isEmpty()) {
-                            removeCheckedApp(it.packageName, false)
+                            if (it.whitelisted) it.tagIdList.add(0)
+                            else removeCheckedApp(it.packageName, false)
                         }
                     }
                     HailData.tags.removeAt(position)
@@ -987,6 +1032,7 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
                     if (tabLayout?.tabCount == 1) tabLayout.isVisible = false
                     HailData.saveApps()
                     HailData.saveTags()
+                    updateCurrentList()
                 }
             }.setNegativeButton(android.R.string.cancel, null).show()
     }
@@ -1020,35 +1066,57 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
     }
 
     private fun importFromClipboard() = runCatching {
-        val str = HUI.pasteText() ?: throw IllegalArgumentException()
-        val json = if (str.contains('[')) JSONArray(
-            str.substring(
-                str.indexOf('[')..str.indexOf(']', str.indexOf('['))
-            )
-        )
-        else JSONArray().put(str)
+        val str = HUI.pasteText()?.trim()?.takeIf { it.isNotEmpty() } ?: throw IllegalArgumentException()
+        val json = when {
+            str.contains('[') -> {
+                val start = str.indexOf('[')
+                val end = str.lastIndexOf(']')
+                if (end <= start) throw IllegalArgumentException()
+                JSONArray(str.substring(start..end))
+            }
+
+            str.startsWith('{') && str.endsWith('}') -> JSONArray().put(JSONObject(str))
+
+            else -> JSONArray().apply {
+                str.lineSequence().map(String::trim).filter(String::isNotEmpty).forEach(::put)
+            }
+        }
+        val targetTagId = tag?.second ?: 0
         var i = 0
         for (index in 0 until json.length()) {
             val item = json.get(index)
             val pkg = when (item) {
-                is JSONObject -> item.optString(HailData.KEY_PACKAGE).takeIf { it.isNotBlank() }
-                else -> item?.toString()
+                is JSONObject -> item.optString(HailData.KEY_PACKAGE).trim().takeIf { it.isNotBlank() }
+                else -> item?.toString()?.trim()?.takeIf { it.isNotBlank() }
             } ?: continue
             if (HPackages.getInstalledApplicationInfoOrNull(pkg) != null) {
-                val pinned = item is JSONObject && item.optBoolean(HailData.KEY_PINNED)
-                val whitelisted = item is JSONObject && item.optBoolean(HailData.KEY_WHITELISTED)
-                val existing = HailData.checkedList.firstOrNull { it.packageName == pkg }
+                val hasPinned = item is JSONObject && item.has(HailData.KEY_PINNED)
+                val hasWhitelisted = item is JSONObject && item.has(HailData.KEY_WHITELISTED)
+                val pinned = if (hasPinned) item.optBoolean(HailData.KEY_PINNED) else false
+                val whitelisted = if (hasWhitelisted) item.optBoolean(HailData.KEY_WHITELISTED) else permafrost
+                val existing = HailData.checkedListSnapshot().firstOrNull { it.packageName == pkg }
                 when {
-                    existing == null -> HailData.addCheckedApp(pkg, tag?.second ?: 0, false) {
-                        this.pinned = pinned
-                        this.whitelisted = whitelisted
+                    existing == null -> {
+                        HailData.addCheckedApp(pkg, targetTagId, false) {
+                            this.pinned = pinned
+                            this.whitelisted = whitelisted
+                        }
+                        i++
                     }
-                    item is JSONObject -> {
-                        existing.pinned = pinned
-                        existing.whitelisted = whitelisted
+
+                    hasPinned || hasWhitelisted -> {
+                        var changed = false
+                        if (hasPinned && existing.pinned != pinned) {
+                            existing.pinned = pinned
+                            changed = true
+                        }
+                        if (hasWhitelisted && existing.whitelisted != whitelisted) {
+                            existing.whitelisted = whitelisted
+                            changed = true
+                        }
+                        if (changed) i++
                     }
                 }
-                i++
             }
         }
         if (i > 0) {
@@ -1056,12 +1124,13 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
             updateCurrentList()
         }
         HUI.showToast(getString(R.string.msg_imported, i.toString()))
+    }.onFailure {
+        HUI.showToast(getString(R.string.msg_imported, "0"))
     }
 
-    private suspend fun importFrozenApp() = withContext(Dispatchers.IO) {
+    private suspend fun findUncheckedFrozenPackages(): List<String> = withContext(Dispatchers.IO) {
         HPackages.getInstalledApplications().filter { HPackages.isAppInstalled(it) }.map { it.packageName }
             .filter { AppManager.isAppFrozen(it) && !HailData.isChecked(it) }
-            .onEach { HailData.addCheckedApp(it, tag?.second ?: 0, false) }.size
     }
 
     private fun removeCheckedApp(packageName: String, saveApps: Boolean = true) {
@@ -1089,25 +1158,42 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
                 } else deselect()
             }
 
-            R.id.action_freeze_current -> setListFrozen(true, pagerAdapter.appList.filterNot { it.whitelisted })
+            R.id.action_freeze_current -> if (permafrost) {
+                setListFrozen(true, pagerAdapter.appList, skipWhitelisted = false)
+            } else {
+                setListFrozen(true, pagerAdapter.appList.filterNot { it.whitelisted })
+            }
 
-            R.id.action_unfreeze_current -> setListFrozen(false, pagerAdapter.appList)
+            R.id.action_unfreeze_current -> setListFrozen(false, pagerAdapter.appList, skipWhitelisted = !permafrost)
             R.id.action_freeze_all -> setListFrozen(true)
             R.id.action_unfreeze_all -> setListFrozen(false)
-            R.id.action_freeze_non_whitelisted -> setListFrozen(true, HailData.checkedList.filterNot { it.whitelisted })
+            R.id.action_freeze_non_whitelisted -> setListFrozen(true, HailData.checkedListSnapshot().filterNot { it.whitelisted })
 
             R.id.action_import_clipboard -> importFromClipboard()
-            R.id.action_import_frozen -> lifecycleScope.launch {
-                val size = importFrozenApp()
-                if (size > 0) {
-                    HailData.saveApps()
-                    updateCurrentList()
+            R.id.action_import_frozen -> {
+                val targetTagId = tag?.second ?: 0
+                val isPermafrost = permafrost
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val packages = findUncheckedFrozenPackages()
+                    var imported = 0
+                    packages.forEach { pkg ->
+                        if (!HailData.isChecked(pkg)) {
+                            HailData.addCheckedApp(pkg, targetTagId, false) {
+                                whitelisted = isPermafrost
+                            }
+                            imported++
+                        }
+                    }
+                    if (imported > 0) {
+                        HailData.saveApps()
+                        if (_binding != null) updateCurrentList()
+                    }
+                    HUI.showToast(getString(R.string.msg_imported, imported.toString()))
                 }
-                HUI.showToast(getString(R.string.msg_imported, size.toString()))
             }
 
             R.id.action_export_current -> exportToClipboard(pagerAdapter.appList)
-            R.id.action_export_all -> exportToClipboard(HailData.checkedList)
+            R.id.action_export_all -> exportToClipboard(HailData.checkedListSnapshot())
         }
         return false
     }
@@ -1130,8 +1216,8 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
             clearHomeSearch()
             focusHomeSearch(searchInput)
         }
-        setupT9EditText(searchInput, binding.recyclerView)
         setupSearchBackCallback()
+        setupT9EditText(searchInput, binding.recyclerView)
         searchTextWatcher = object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
 
@@ -1140,6 +1226,7 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
                 if (query == newText) return
                 query = newText
                 tabs?.let { it.isVisible = !permafrost && query.isEmpty() && it.tabCount > 1 }
+                homeBinding?.pager?.isUserInputEnabled = query.isEmpty()
                 updateHomeSearchMode(searchInput)
                 updateCurrentList()
             }
@@ -1153,19 +1240,26 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
     override fun onPause() {
         searchTextWatcher?.let(activity.homeSearchInput::removeTextChangedListener)
         searchTextWatcher = null
+        searchBackCallback?.isEnabled = false
+        homeBinding?.pager?.isUserInputEnabled = true
+        dismissLetterPicker()
         clearHomeSearchFocus()
         super.onPause()
     }
 
     override fun onDestroyView() {
-        searchTextWatcher?.let(activity.homeSearchInput::removeTextChangedListener)
+        dismissLetterPicker()
+        val host = getActivity() as? MainActivity
+        searchTextWatcher?.let { watcher ->
+            host?.homeSearchInput?.removeTextChangedListener(watcher)
+        }
         searchTextWatcher = null
         homeMenu = null
         searchBackCallback?.remove()
         searchBackCallback = null
         updateCurrentListJob?.cancel()
         updateCurrentListJob = null
-        (getActivity() as? MainActivity)?.fab?.run {
+        host?.fab?.run {
             setOnClickListener(null)
             setOnLongClickListener(null)
         }
@@ -1201,6 +1295,7 @@ class PagerFragment : MainFragment(), PagerAdapter.OnItemClickListener, PagerAda
         if (query.isEmpty()) return
         query = ""
         tabs?.let { it.isVisible = !permafrost && it.tabCount > 1 }
+        homeBinding?.pager?.isUserInputEnabled = true
         updateHomeSearchMode(searchInput)
         updateCurrentList()
     }

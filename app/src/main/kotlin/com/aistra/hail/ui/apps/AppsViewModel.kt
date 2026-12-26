@@ -24,6 +24,7 @@ class AppsViewModel(application: Application) : AndroidViewModel(application) {
 
     private var refreshJob: Job? = null
     private var refreshStateJob: Job? = null
+    private var displayJob: Job? = null
 
     /**
      * Delaying changes to the refreshing state prevents the progress bar from flickering.
@@ -77,10 +78,14 @@ class AppsViewModel(application: Application) : AndroidViewModel(application) {
      * from `apps` and places it in `displayApps`.
      * */
     fun updateDisplayAppList() {
-        apps.value?.let {
-            viewModelScope.launch {
+        apps.value?.let { currentApps ->
+            displayJob?.cancel()
+            val queryText = query.value
+            displayJob = viewModelScope.launch {
                 postRefreshState(true)
-                displayApps.postValue(filterList(it, query.value))
+                val filtered = filterList(currentApps, queryText)
+                ensureActive()
+                displayApps.postValue(filtered)
                 postRefreshState(false)
             }
         }

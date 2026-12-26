@@ -57,6 +57,7 @@ object AppBackup {
                     throw error
                 } finally {
                     HailData.reloadFiles()
+                    AppStateCache.clear()
                 }
             }
         }
@@ -95,6 +96,7 @@ object AppBackup {
 
     private fun encodePreferences(values: Map<String, *>): JSONObject = JSONObject().apply {
         values.toSortedMap().forEach { (key, value) ->
+            if (value == null) return@forEach
             put(key, JSONObject().apply {
                 when (value) {
                     is Boolean -> put("type", "boolean").put("value", value)

@@ -24,13 +24,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.aistra.hail.HailApp.Companion.app
 import com.aistra.hail.R
 import com.aistra.hail.app.AppUsageHistory
@@ -43,14 +49,41 @@ import java.text.SimpleDateFormat
 import java.util.Date
 
 class UsageStatisticsFragment : MainFragment() {
+    private data class UiAppSummary(
+        val summary: AppUsageHistory.AppSummary,
+        val label: String
+    )
+
+    private data class UiStatistics(
+        val apps: List<UiAppSummary>,
+        val totals: AppUsageHistory.Totals
+    )
+
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View =
         ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 AppTheme {
-                    val statistics by produceState<AppUsageHistory.Statistics?>(null) {
+                    var refreshTick by remember { mutableIntStateOf(0) }
+                    DisposableEffect(viewLifecycleOwner) {
+                        val observer = LifecycleEventObserver { _, event ->
+                            if (event == Lifecycle.Event.ON_RESUME) refreshTick++
+                        }
+                        viewLifecycleOwner.lifecycle.addObserver(observer)
+                        onDispose { viewLifecycleOwner.lifecycle.removeObserver(observer) }
+                    }
+                    val statistics by produceState<UiStatistics?>(null, refreshTick) {
                         value = withContext(Dispatchers.IO) {
-                            AppUsageHistory.readStatistics()
+                            val raw = AppUsageHistory.readStatistics()
+                            UiStatistics(
+                                apps = raw.apps.map { summary ->
+                                    val label = HPackages.getApplicationInfoOrNull(summary.packageName)
+                                        ?.loadLabel(app.packageManager)?.toString()
+                                        ?: summary.packageName
+                                    UiAppSummary(summary, label)
+                                },
+                                totals = raw.totals
+                            )
                         }
                     }
                     statistics?.let { UsageStatisticsScreen(it.apps, it.totals) }
@@ -60,7 +93,7 @@ class UsageStatisticsFragment : MainFragment() {
 
     @Composable
     private fun UsageStatisticsScreen(
-        stats: List<AppUsageHistory.AppSummary>,
+        stats: List<UiAppSummary>,
         totals: AppUsageHistory.Totals
     ) {
         LazyColumn(
@@ -85,7 +118,7 @@ class UsageStatisticsFragment : MainFragment() {
                     )
                 }
             } else {
-                items(stats, key = { it.packageName }) { AppStatistics(it) }
+                items(stats, key = { it.summary.packageName }) { AppStatistics(it) }
                 item { Spacer(modifier = Modifier.height(dimensionResource(R.dimen.padding_medium))) }
             }
         }
@@ -110,15 +143,14 @@ class UsageStatisticsFragment : MainFragment() {
     }
 
     @Composable
-    private fun AppStatistics(stats: AppUsageHistory.AppSummary) {
-        val name = HPackages.getApplicationInfoOrNull(stats.packageName)?.loadLabel(app.packageManager)?.toString()
-            ?: stats.packageName
+    private fun AppStatistics(item: UiAppSummary) {
+        val stats = item.summary
         OutlinedCard(modifier = Modifier.fillMaxWidth().padding(bottom = dimensionResource(R.dimen.padding_medium))) {
             Column(
                 modifier = Modifier.padding(dimensionResource(R.dimen.padding_medium)),
                 verticalArrangement = Arrangement.spacedBy(dimensionResource(R.dimen.padding_small))
             ) {
-                Text(name, style = MaterialTheme.typography.titleMedium)
+                Text(item.label, style = MaterialTheme.typography.titleMedium)
                 Text(stats.packageName, style = MaterialTheme.typography.bodySmall)
                 HorizontalDivider()
                 Text(stringResource(R.string.usage_statistics_launches, stats.launches))

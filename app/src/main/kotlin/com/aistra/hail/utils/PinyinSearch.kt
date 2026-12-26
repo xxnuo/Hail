@@ -45,6 +45,8 @@ object PinyinSearch {
         return false
     }
 
+    private const val MAX_RESULTS = 64
+
     fun getPinyinFullSpell(target: String): List<String> {
         if (target.isEmpty()) return emptyList()
         val res = ArrayList<String>()
@@ -62,72 +64,66 @@ object PinyinSearch {
     private fun getNameCapList(
         capList: CharArray, currentIndex: Int, target: String, result: ArrayList<String>
     ) {
+        if (result.size >= MAX_RESULTS) return
+        val ch = target[currentIndex]
+        val arrayOrNull = PinyinHelper.toHanyuPinyinStringArray(ch)
         if (currentIndex == target.length - 1) {
-            val arrayOrNull = PinyinHelper.toHanyuPinyinStringArray(target[currentIndex])
             if (arrayOrNull == null) {
-                capList[currentIndex] = target[currentIndex]
+                capList[currentIndex] = ch
                 result.add(String(capList))
             } else {
-                val arrayOrNullCharArray = arrayOrNull.map { e -> e[0] }.distinct().toCharArray()
-                for (item in arrayOrNullCharArray) {
+                val initials = arrayOrNull.map { it[0] }.distinct()
+                for (item in initials) {
+                    if (result.size >= MAX_RESULTS) return
                     capList[currentIndex] = item
                     result.add(String(capList))
                 }
             }
-
         } else {
-            val arrayOrNull = PinyinHelper.toHanyuPinyinStringArray(target[currentIndex])
             if (arrayOrNull == null) {
-                val arr = capList.copyOf()
-                arr[currentIndex] = target[currentIndex]
-                val newIndex = currentIndex + 1
-                getNameCapList(arr, newIndex, target, result)
+                capList[currentIndex] = ch
+                getNameCapList(capList, currentIndex + 1, target, result)
             } else {
-                val arrayOrNullCharArray = arrayOrNull.map { e -> e[0] }.distinct().toCharArray()
-                for (item in arrayOrNullCharArray) {
-                    val arr = capList.copyOf()
-                    arr[currentIndex] = item
-                    val newIndex = currentIndex + 1
-                    getNameCapList(arr, newIndex, target, result)
+                val initials = arrayOrNull.map { it[0] }.distinct()
+                for (item in initials) {
+                    if (result.size >= MAX_RESULTS) return
+                    capList[currentIndex] = item
+                    getNameCapList(capList, currentIndex + 1, target, result)
                 }
             }
-
         }
     }
 
     private fun getNameCapListPinyinAll(
         fullList: Array<String>, currentIndex: Int, target: String, result: ArrayList<String>
     ) {
+        if (result.size >= MAX_RESULTS) return
+        val ch = target[currentIndex]
+        val arrayOrNull = PinyinHelper.toHanyuPinyinStringArray(ch)
         if (currentIndex == target.length - 1) {
-            val arrayOrNull = PinyinHelper.toHanyuPinyinStringArray(target[currentIndex])
             if (arrayOrNull == null) {
-                fullList[currentIndex] = target[currentIndex].toString()
+                fullList[currentIndex] = ch.toString()
                 result.add(fullList.joinToString(""))
             } else {
-                val arrayDis = arrayOrNull.map { e -> e.substring(0, e.length - 1) }.distinct()
-                for (item in arrayDis) {
+                val spells = arrayOrNull.map { it.substring(0, it.length - 1) }.distinct()
+                for (item in spells) {
+                    if (result.size >= MAX_RESULTS) return
                     fullList[currentIndex] = item
                     result.add(fullList.joinToString(""))
                 }
             }
-
         } else {
-            val arrayOrNull = PinyinHelper.toHanyuPinyinStringArray(target[currentIndex])
             if (arrayOrNull == null) {
-                val arr = fullList.copyOf()
-                arr[currentIndex] = target[currentIndex].toString()
-                val newIndex = currentIndex + 1
-                getNameCapListPinyinAll(arr, newIndex, target, result)
+                fullList[currentIndex] = ch.toString()
+                getNameCapListPinyinAll(fullList, currentIndex + 1, target, result)
             } else {
-                val arrayDis = arrayOrNull.map { e -> e.substring(0, e.length - 1) }.distinct()
-                for (item in arrayDis) {
-                    val arr = fullList.copyOf()
-                    arr[currentIndex] = item
-                    val newIndex = currentIndex + 1
-                    getNameCapListPinyinAll(arr, newIndex, target, result)
+                val spells = arrayOrNull.map { it.substring(0, it.length - 1) }.distinct()
+                for (item in spells) {
+                    if (result.size >= MAX_RESULTS) return
+                    fullList[currentIndex] = item
+                    getNameCapListPinyinAll(fullList, currentIndex + 1, target, result)
                 }
             }
-
         }
     }
 }

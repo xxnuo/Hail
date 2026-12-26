@@ -86,11 +86,20 @@ object AppUsageHistory {
         method: Method = Method.MANUAL
     ) {
         if (packageNames.isEmpty()) return
+        val normalizedMethod = when {
+            action == Action.LAUNCH -> Method.NA
+            method == Method.NA -> Method.MANUAL
+            else -> method
+        }
+        val targets = packageNames.toList()
         val timestamp = System.currentTimeMillis()
-        execute(Unit) {
-            database().runInTransaction {
-                packageNames.forEach { persist(Event(it, timestamp, action, method)) }
-            }
+        executor.execute {
+            runCatching {
+                migrateLegacyIfNeeded()
+                database().runInTransaction {
+                    targets.forEach { persist(Event(it, timestamp, action, normalizedMethod)) }
+                }
+            }.onFailure(HLog::e)
         }
     }
 
@@ -108,13 +117,13 @@ object AppUsageHistory {
         })
     }
 
-    internal fun exportDatabase(target: File): Boolean = execute(false) {
+    internal fun exportDatabase(target: File): Boolean = executeThrowing {
         checkpoint()
         copyDatabase(app.getDatabasePath(DATABASE_NAME), target)
         true
     }
 
-    internal fun importDatabase(source: File): Boolean = execute(false) {
+    internal fun importDatabase(source: File): Boolean = executeThrowing {
         require(source.isFile && source.length() > 0) { "Invalid usage database" }
         checkpoint()
 
@@ -197,11 +206,17 @@ object AppUsageHistory {
     private val legacyBackupFile get() = File(legacyFile.parentFile, "app_usage.migrated.jsonl")
 
     private fun <T> execute(default: T, block: () -> T): T = runCatching {
+        executeThrowing(block)
+    }.onFailure(HLog::e).getOrDefault(default)
+
+    private fun <T> executeThrowing(block: () -> T): T = try {
         executor.submit<T> {
             migrateLegacyIfNeeded()
             block()
         }.get()
-    }.onFailure(HLog::e).getOrDefault(default)
+    } catch (error: java.util.concurrent.ExecutionException) {
+        throw error.cause ?: error
+    }
 
     private fun database(): AppUsageDatabase = database ?: run {
         val target = app.getDatabasePath(DATABASE_NAME)
@@ -268,7 +283,7 @@ object AppUsageHistory {
             action = action,
             method = if (action == Action.LAUNCH) Method.NA else {
                 val value = json.optString(KEY_METHOD, Method.MANUAL.value)
-                Method.entries.firstOrNull { it.value == value } ?: Method.MANUAL
+                Method.entries.firstOrNull { it.value == value && it != Method.NA } ?: Method.MANUAL
             }
         )
     }.getOrNull()

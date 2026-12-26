@@ -76,8 +76,21 @@ object HPackages {
 
     fun isAppUninstalled(info: ApplicationInfo): Boolean = !isAppInstalled(info)
 
-    fun isAppUninstalled(packageName: String): Boolean =
-        getApplicationInfoOrNull(packageName)?.let { isAppUninstalled(it) } ?: true
+    @SuppressLint("WrongConstant")
+    fun isAppUninstalled(packageName: String): Boolean {
+        val flags = if (HTarget.N) PackageManager.MATCH_UNINSTALLED_PACKAGES else 8192
+        return try {
+            val info = if (HTarget.T) app.packageManager.getApplicationInfo(
+                packageName, PackageManager.ApplicationInfoFlags.of(flags.toLong())
+            ) else app.packageManager.getApplicationInfo(packageName, flags)
+            isAppUninstalled(info)
+        } catch (_: PackageManager.NameNotFoundException) {
+            true
+        } catch (t: Throwable) {
+            HLog.e(t)
+            false
+        }
+    }
 
     fun isPrivilegedApp(packageName: String): Boolean = getApplicationInfoOrNull(packageName)?.let {
         (ApplicationInfo::class.java.getField("privateFlags").get(it) as Int) and 8 == 8

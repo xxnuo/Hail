@@ -1,5 +1,6 @@
 package com.aistra.hail.services
 
+import android.content.ComponentName
 import android.content.Intent
 import android.graphics.drawable.Icon
 import android.os.Build
@@ -21,21 +22,27 @@ class QSTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        if (HailData.tileAction == HailData.AUTO_FREEZE_AFTER_LOCK) {
-            HailData.autoFreezeAfterLock = !HailData.autoFreezeAfterLock
-            app.setAutoFreezeService(context = this)
-            updateTile()
-            return
-        }
-        sendBroadcast(Intent(this, QuickActionReceiver::class.java).setAction(
-            when (HailData.tileAction) {
-                HailData.ACTION_FREEZE_ALL -> HailApi.ACTION_FREEZE_ALL
-                HailData.ACTION_FREEZE_NON_WHITELISTED -> HailApi.ACTION_FREEZE_NON_WHITELISTED
-                HailData.ACTION_LOCK -> HailApi.ACTION_LOCK
-                HailData.ACTION_LOCK_FREEZE -> HailApi.ACTION_LOCK_FREEZE
-                else -> HailApi.ACTION_UNFREEZE_ALL
+        val action = HailData.tileAction
+        val block = {
+            if (action == HailData.AUTO_FREEZE_AFTER_LOCK) {
+                HailData.autoFreezeAfterLock = !HailData.autoFreezeAfterLock
+                app.setAutoFreezeService()
+                updateTile()
+                requestListeningState(this, ComponentName(this, AutoFreezeTileService::class.java))
+            } else {
+                sendBroadcast(Intent(this, QuickActionReceiver::class.java).setAction(
+                    when (action) {
+                        HailData.ACTION_FREEZE_ALL -> HailApi.ACTION_FREEZE_ALL
+                        HailData.ACTION_FREEZE_NON_WHITELISTED -> HailApi.ACTION_FREEZE_NON_WHITELISTED
+                        HailData.ACTION_LOCK -> HailApi.ACTION_LOCK
+                        HailData.ACTION_LOCK_FREEZE -> HailApi.ACTION_LOCK_FREEZE
+                        else -> HailApi.ACTION_UNFREEZE_ALL
+                    }
+                ))
             }
-        ))
+        }
+        val requiresUnlock = action == HailData.AUTO_FREEZE_AFTER_LOCK || action == HailData.ACTION_UNFREEZE_ALL
+        if (requiresUnlock && isLocked) unlockAndRun(block) else block()
     }
 
     override fun onTileAdded() {
@@ -43,17 +50,19 @@ class QSTileService : TileService() {
     }
 
     private fun updateTile() {
-        qsTile.icon = Icon.createWithResource(
+        val tile = qsTile ?: return
+        tile.icon = Icon.createWithResource(
             this, when (HailData.tileAction) {
                 HailData.ACTION_UNFREEZE_ALL -> R.drawable.ic_round_unfrozen
                 HailData.ACTION_LOCK, HailData.ACTION_LOCK_FREEZE -> R.drawable.ic_outline_lock
                 else -> R.drawable.ic_round_frozen
             }
         )
-        qsTile.label =
-            resources.getStringArray(R.array.tile_action_entries)[HailData.TILE_ACTION_VALUES.indexOf(HailData.tileAction)]
-        qsTile.state =
+        val entries = resources.getStringArray(R.array.tile_action_entries)
+        val index = HailData.TILE_ACTION_VALUES.indexOf(HailData.tileAction).takeIf { it in entries.indices } ?: 0
+        tile.label = entries[index]
+        tile.state =
             if (HailData.tileAction != HailData.AUTO_FREEZE_AFTER_LOCK || HailData.autoFreezeAfterLock) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-        qsTile.updateTile()
+        tile.updateTile()
     }
 }

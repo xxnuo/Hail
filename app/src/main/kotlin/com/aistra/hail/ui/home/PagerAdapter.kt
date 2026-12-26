@@ -14,7 +14,6 @@ import androidx.recyclerview.widget.RecyclerView
 import com.aistra.hail.R
 import com.aistra.hail.app.AppInfo
 import com.aistra.hail.app.HailData
-import com.aistra.hail.utils.AlphabetIndex
 import com.aistra.hail.utils.AppIconCache
 import com.aistra.hail.utils.HPackages.myUserId
 import com.google.android.material.color.MaterialColors
@@ -22,9 +21,8 @@ import kotlinx.coroutines.Job
 
 class PagerAdapter(
     private val selectedList: List<AppInfo>,
-    private val flags: MutableMap<String, Int> = mutableMapOf(),
     private val states: MutableMap<String, AppInfo.State> = mutableMapOf()
-) : ListAdapter<PagerAdapter.Item, PagerAdapter.ViewHolder>(HomeDiff(selectedList, flags, states)) {
+) : ListAdapter<PagerAdapter.Item, PagerAdapter.ViewHolder>(HomeDiff) {
     private var loadIconJob: Job? = null
     private var activeLetter: Char? = null
     private var sectionHeaderGravity = Gravity.START or Gravity.CENTER_VERTICAL
@@ -85,9 +83,7 @@ class PagerAdapter(
             val item = currentList[position]
             if (item is Item.App) {
                 val info = item.entry.info
-                val state = stateOf(info.packageName)
-                flags[info.packageName] = info.getFlag(selectedList, state)
-                holder.bindState(info, state, info in selectedList)
+                holder.bindState(info, stateOf(info.packageName), info in selectedList)
             }
             return
         }
@@ -100,6 +96,14 @@ class PagerAdapter(
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         val item = currentList[position]
+        if (item is Item.TailSpacer) {
+            val params = holder.itemView.layoutParams
+            if (params != null && params.height != tailSpacerHeight) {
+                params.height = tailSpacerHeight
+                holder.itemView.layoutParams = params
+            }
+            return
+        }
         if (item is Item.Header) {
             (holder.itemView as? TextView)?.run {
                 gravity = sectionHeaderGravity
@@ -114,7 +118,6 @@ class PagerAdapter(
         val state = stateOf(info.packageName)
         val name = entry.name
         holder.name = name
-        flags[info.packageName] = info.getFlag(selectedList, state)
         holder.itemView.run {
             alpha = activeLetter?.let {
                 if (entry.matchesActiveLetter(it)) 1f else 0.28f
@@ -127,6 +130,7 @@ class PagerAdapter(
                         context, it, myUserId, this, HailData.grayscaleIcon && state == AppInfo.State.FROZEN
                     )
                 } ?: run {
+                    tag = null
                     setImageDrawable(context.packageManager.defaultActivityIcon)
                     colorFilter = null
                 }
@@ -150,15 +154,30 @@ class PagerAdapter(
         }
     }
 
-    fun submitAppEntries(entries: List<AppEntry>, spanCount: Int, tailSpacerRows: Int, tailSpacerHeight: Int) {
+    fun refreshSelection(packageName: String) {
+        val index = currentList.indexOfFirst { it is Item.App && it.entry.info.packageName == packageName }
+        if (index != -1) notifyItemChanged(index, PAYLOAD_STATE)
+    }
+
+    fun submitAppEntries(
+        entries: List<AppEntry>,
+        spanCount: Int,
+        tailSpacerRows: Int,
+        tailSpacerHeight: Int,
+        onCommitted: (() -> Unit)? = null
+    ) {
         appEntries = entries
         appList = entries.map { it.info }
         this.tailSpacerHeight = tailSpacerHeight
+        val selectedSnapshot = selectedList.mapTo(mutableSetOf()) { it.packageName }
         val positions = mutableMapOf<Char, Int>()
         val counts = mutableMapOf<Char, Int>()
-        submitList(buildItems(entries, spanCount, tailSpacerRows, positions, counts))
-        sectionPositions = positions
-        sectionAppCounts = counts
+        val items = buildItems(entries, spanCount, tailSpacerRows, selectedSnapshot, positions, counts)
+        submitList(items) {
+            sectionPositions = positions
+            sectionAppCounts = counts
+            onCommitted?.invoke()
+        }
     }
 
     fun isFullSpan(position: Int): Boolean = currentList.getOrNull(position).let {
@@ -170,7 +189,7 @@ class PagerAdapter(
     fun firstTailSpacerPosition(): Int = currentList.indexOfFirst { it is Item.TailSpacer }
 
     fun firstUnletteredAppPosition(): Int =
-        currentList.indexOfFirst { it is Item.App && it.entry.primaryLetter == null }
+        currentList.indexOfFirst { it is Item.App && !it.pinned && it.entry.primaryLetter == null }
 
     fun lastSectionStartPosition(): Int =
         listOf(sectionPositions.values.maxOrNull(), firstUnletteredAppPosition().takeIf { it != -1 })
@@ -202,16 +221,29 @@ class PagerAdapter(
         entries: List<AppEntry>,
         spanCount: Int,
         tailSpacerRows: Int,
+        selectedPackages: Set<String>,
         positions: MutableMap<Char, Int>,
         counts: MutableMap<Char, Int>
     ): List<Item> {
         val safeSpanCount = spanCount.coerceAtLeast(1)
         val items = mutableListOf<Item>()
-        var currentLetter: Char? = null
+        val (pinnedEntries, regularEntries) = entries.partition { it.info.pinned }
         var spanCursor = 0
-        entries.forEach { entry ->
+        pinnedEntries.forEach { entry ->
+            entry.sectionStartPosition = items.size
+            items.add(entry.toItem(selectedPackages))
+            spanCursor = (spanCursor + 1) % safeSpanCount
+        }
+        if (pinnedEntries.isNotEmpty() && regularEntries.isNotEmpty() && spanCursor != 0) {
+            repeat(safeSpanCount - spanCursor) {
+                items.add(Item.Spacer("pinned-align-$it"))
+            }
+            spanCursor = 0
+        }
+        var currentLetter: Char? = null
+        regularEntries.forEach { entry ->
             val letter = entry.primaryLetter
-            if (items.isNotEmpty() && letter != currentLetter) {
+            if (regularEntries.isNotEmpty() && items.isNotEmpty() && letter != currentLetter) {
                 if (spanCursor != 0) {
                     repeat(safeSpanCount - spanCursor) {
                         items.add(Item.Spacer("${currentLetter ?: "#"}-${letter ?: "#"}-${items.size}"))
@@ -229,7 +261,7 @@ class PagerAdapter(
             }
             entry.sectionStartPosition = items.size
             if (letter != null) counts[letter] = (counts[letter] ?: 0) + 1
-            items.add(Item.App(entry))
+            items.add(entry.toItem(selectedPackages))
             spanCursor = (spanCursor + 1) % safeSpanCount
         }
         if (items.isNotEmpty()) {
@@ -239,19 +271,23 @@ class PagerAdapter(
                 }
             }
             repeat(tailSpacerRows.coerceAtLeast(1)) {
-                items.add(Item.TailSpacer("tail-$it"))
+                items.add(Item.TailSpacer("tail-$it", tailSpacerHeight))
             }
         }
         return items
     }
 
-    private class HomeDiff(
-        private val selectedList: List<AppInfo>,
-        private val flags: Map<String, Int>,
-        private val states: Map<String, AppInfo.State>
-    ) : DiffUtil.ItemCallback<Item>() {
+    private fun AppEntry.toItem(selectedPackages: Set<String>) = Item.App(
+        entry = this,
+        state = stateOf(info.packageName),
+        selected = info.packageName in selectedPackages,
+        whitelisted = info.whitelisted,
+        pinned = info.pinned
+    )
+
+    private object HomeDiff : DiffUtil.ItemCallback<Item>() {
         override fun areItemsTheSame(oldItem: Item, newItem: Item): Boolean = when {
-            oldItem is Item.App && newItem is Item.App -> oldItem.entry.info == newItem.entry.info
+            oldItem is Item.App && newItem is Item.App -> oldItem.entry.info.packageName == newItem.entry.info.packageName
             oldItem is Item.Header && newItem is Item.Header -> oldItem.letter == newItem.letter
             oldItem is Item.Spacer && newItem is Item.Spacer -> oldItem.key == newItem.key
             oldItem is Item.TailSpacer && newItem is Item.TailSpacer -> oldItem.key == newItem.key
@@ -260,17 +296,18 @@ class PagerAdapter(
 
         override fun areContentsTheSame(oldItem: Item, newItem: Item): Boolean = when {
             oldItem is Item.App && newItem is Item.App ->
-                flags[oldItem.entry.info.packageName] == newItem.entry.info.getFlag(
-                    selectedList,
-                    states[newItem.entry.info.packageName] ?: AppInfo.State.UNFROZEN
-                )
+                oldItem.state == newItem.state
+                        && oldItem.selected == newItem.selected
+                        && oldItem.whitelisted == newItem.whitelisted
+                        && oldItem.pinned == newItem.pinned
+                        && oldItem.entry.name == newItem.entry.name
                         && oldItem.entry.primaryLetter == newItem.entry.primaryLetter
                         && oldItem.entry.sortKey == newItem.entry.sortKey
                         && oldItem.entry.sectionStartPosition == newItem.entry.sectionStartPosition
 
             oldItem is Item.Header && newItem is Item.Header -> true
             oldItem is Item.Spacer && newItem is Item.Spacer -> true
-            oldItem is Item.TailSpacer && newItem is Item.TailSpacer -> true
+            oldItem is Item.TailSpacer && newItem is Item.TailSpacer -> oldItem.height == newItem.height
             else -> false
         }
     }
@@ -316,14 +353,23 @@ class PagerAdapter(
         var sectionStartPosition: Int = RecyclerView.NO_POSITION
     ) {
         fun matchesActiveLetter(letter: Char): Boolean =
-            if (letter == '#') primaryLetter == null else primaryLetter == letter
+            if (info.pinned) false
+            else if (letter == '#') primaryLetter == null
+            else primaryLetter == letter
     }
 
     sealed interface Item {
-        data class App(val entry: AppEntry) : Item
+        data class App(
+            val entry: AppEntry,
+            val state: AppInfo.State,
+            val selected: Boolean,
+            val whitelisted: Boolean,
+            val pinned: Boolean
+        ) : Item
+
         data class Header(val letter: Char) : Item
         data class Spacer(val key: String) : Item
-        data class TailSpacer(val key: String) : Item
+        data class TailSpacer(val key: String, val height: Int) : Item
     }
 
     interface OnItemClickListener {
@@ -343,8 +389,3 @@ class PagerAdapter(
         private const val PAYLOAD_SECTION_HEADER_GRAVITY = "section_header_gravity"
     }
 }
-
-private fun AppInfo.getFlag(selectedList: List<AppInfo>, state: AppInfo.State) =
-    (1 shl state.ordinal) or (this in selectedList).shl(3) or whitelisted.shl(4)
-
-private fun Boolean.shl(bitCount: Int) = if (this) 1 shl bitCount else 0

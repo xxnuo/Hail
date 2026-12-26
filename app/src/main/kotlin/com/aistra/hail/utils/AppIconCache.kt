@@ -16,6 +16,7 @@ import kotlinx.coroutines.*
 import me.zhanghai.android.appiconloader.AppIconLoader
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import kotlin.coroutines.CoroutineContext
@@ -42,10 +43,11 @@ object AppIconCache : CoroutineScope {
 
     private val dispatcher: CoroutineDispatcher
 
-    private var appIconLoaders = mutableMapOf<Int, AppIconLoader>()
+    private val appIconLoaders = ConcurrentHashMap<Int, AppIconLoader>()
 
     private data class IconConfig(val iconPack: String, val shrinkNonAdaptiveIcons: Boolean)
 
+    @Volatile
     private var iconConfig: IconConfig
 
     private val cf by lazy { ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) }) }
@@ -95,16 +97,14 @@ object AppIconCache : CoroutineScope {
         val diskCacheFile = diskCacheFile(context, info, userId, size, currentConfig)
         val diskBitmap = loadFromDisk(diskCacheFile)
         if (diskBitmap != null) {
-            put(info.packageName, userId, size, diskBitmap)
+            if (iconConfig == currentConfig) put(info.packageName, userId, size, diskBitmap)
             return diskBitmap
         }
-        var loader = appIconLoaders[size]
-        if (loader == null) {
-            loader = AppIconLoader(size, currentConfig.shrinkNonAdaptiveIcons, context)
-            appIconLoaders[size] = loader
+        val loader = appIconLoaders.computeIfAbsent(size) {
+            AppIconLoader(size, currentConfig.shrinkNonAdaptiveIcons, context.applicationContext)
         }
-        val bitmap = IconPack.loadIcon(info.packageName) ?: loader.loadIcon(info, false)
-        put(info.packageName, userId, size, bitmap)
+        val bitmap = IconPack.loadIcon(info.packageName) ?: synchronized(loader) { loader.loadIcon(info, false) }
+        if (iconConfig == currentConfig) put(info.packageName, userId, size, bitmap)
         saveToDisk(diskCacheFile, bitmap)
         return bitmap
     }
@@ -191,12 +191,15 @@ object AppIconCache : CoroutineScope {
 
     private fun ensureCurrentConfig(): IconConfig {
         val currentConfig = currentIconConfig()
-        if (iconConfig != currentConfig) {
-            iconConfig = currentConfig
-            lruCache.evictAll()
-            appIconLoaders.clear()
+        if (iconConfig == currentConfig) return currentConfig
+        synchronized(this) {
+            if (iconConfig != currentConfig) {
+                iconConfig = currentConfig
+                lruCache.evictAll()
+                appIconLoaders.clear()
+            }
+            return iconConfig
         }
-        return currentConfig
     }
 
     private fun loadFromDisk(file: File): Bitmap? = runCatching {

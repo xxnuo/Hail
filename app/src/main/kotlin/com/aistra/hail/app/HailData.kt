@@ -161,6 +161,7 @@ object HailData {
     val skipNotifyingApp get() = sp.getBoolean(SKIP_NOTIFYING_APP, false)
     val dynamicShortcutAction get() = sp.getString(DYNAMIC_SHORTCUT_ACTION, ACTION_NONE)!!
 
+    private val dataLock = Any()
     private val dir = "${app.filesDir.path}/v1"
     private val appsPath = "$dir/apps.json"
     private val tagsPath = "$dir/tags.json"
@@ -169,7 +170,11 @@ object HailData {
         runCatching { loadApps(File(appsPath)) }.getOrDefault(emptyList()).toMutableList()
     }
 
-    fun isChecked(packageName: String): Boolean = checkedList.any { it.packageName == packageName }
+    fun checkedListSnapshot(): List<AppInfo> = synchronized(dataLock) { checkedList.toList() }
+
+    fun isChecked(packageName: String): Boolean = synchronized(dataLock) {
+        checkedList.any { it.packageName == packageName }
+    }
 
     fun addCheckedApp(
         packageName: String,
@@ -177,24 +182,40 @@ object HailData {
         saveApps: Boolean = true,
         init: AppInfo.() -> Unit = {}
     ) {
-        checkedList.add(AppInfo(packageName, tagIdList = mutableListOf(tagId)).apply(init))
-        if (saveApps) saveApps()
+        synchronized(dataLock) {
+            checkedList.add(AppInfo(packageName, tagIdList = mutableListOf(tagId)).apply(init))
+            if (saveApps) saveAppsLocked()
+        }
     }
 
     fun removeCheckedApp(packageName: String, saveApps: Boolean = true) {
-        checkedList.removeAll { it.packageName == packageName }
-        if (saveApps) saveApps()
+        synchronized(dataLock) {
+            checkedList.removeAll { it.packageName == packageName }
+            if (saveApps) saveAppsLocked()
+        }
     }
 
     fun removeUninstalledApps(saveApps: Boolean = true): Boolean {
-        val removed = checkedList.removeAll { HPackages.isAppUninstalled(it.packageName) }
-        if (removed && saveApps) saveApps()
-        return removed
+        val packages = checkedListSnapshot().map { it.packageName }.distinct()
+        val uninstalled = packages.filterTo(mutableSetOf()) { HPackages.isAppUninstalled(it) }
+        return removePackages(uninstalled, saveApps)
     }
 
-    fun saveApps() {
-        if (!HFiles.exists(dir)) HFiles.createDirectories(dir)
-        HFiles.write(appsPath, JSONArray().run {
+    fun removePackages(packageNames: Set<String>, saveApps: Boolean = true): Boolean {
+        if (packageNames.isEmpty()) return false
+        return synchronized(dataLock) {
+            val removed = checkedList.removeAll { it.packageName in packageNames }
+            if (removed && saveApps) saveAppsLocked()
+            removed
+        }
+    }
+
+    fun saveApps() = synchronized(dataLock) {
+        saveAppsLocked()
+    }
+
+    private fun saveAppsLocked() {
+        val content = JSONArray().run {
             checkedList.forEach {
                 put(
                     JSONObject()
@@ -205,14 +226,15 @@ object HailData {
                 )
             }
             toString()
-        })
+        }
+        writeFileAtomically(File(appsPath), content)
     }
 
     val tags: MutableList<Pair<String, Int>> by lazy {
         loadTagsOrDefault()
     }
 
-    fun reloadFiles() {
+    fun reloadFiles() = synchronized(dataLock) {
         checkedList.apply {
             clear()
             addAll(runCatching { loadApps(File(appsPath)) }.getOrDefault(emptyList()))
@@ -237,14 +259,25 @@ object HailData {
         }) { "Invalid app data" }
     }
 
-    fun saveTags() {
-        if (!HFiles.exists(dir)) HFiles.createDirectories(dir)
-        HFiles.write(tagsPath, JSONArray().run {
+    fun saveTags() = synchronized(dataLock) {
+        val content = JSONArray().run {
             tags.forEach {
                 put(JSONObject().put(KEY_TAG, it.first).put(KEY_ID, it.second))
             }
             toString()
-        })
+        }
+        writeFileAtomically(File(tagsPath), content)
+    }
+
+    private fun writeFileAtomically(target: File, content: String) {
+        val parent = target.parentFile
+        if (parent != null && !parent.exists()) HFiles.createDirectories(parent.path)
+        val temp = File(parent, "${target.name}.tmp")
+        temp.writeText(content)
+        if (!temp.renameTo(target)) {
+            HFiles.write(target.path, content)
+            temp.delete()
+        }
     }
 
     fun changeAppsSort(sort: String) = sp.edit { putString(SORT_BY, sort) }

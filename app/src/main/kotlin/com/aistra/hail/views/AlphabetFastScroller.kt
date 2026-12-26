@@ -55,8 +55,14 @@ class AlphabetFastScroller : View {
         availableLetters = value.map { it.uppercaseChar() }.filter { it in 'A'..'Z' }.toSet()
         if (availableLetters.size <= 1) {
             fadeAnimator?.cancel()
+            waveAnimator?.cancel()
+            val hadDispatch = dispatchedLetter != null
+            selectedLetter = null
+            dispatchedLetter = null
+            waveProgress = 0f
             contentAlpha = 0f
             visibility = GONE
+            if (hadDispatch) onLetterCleared?.invoke()
         }
         invalidate()
     }
@@ -81,7 +87,7 @@ class AlphabetFastScroller : View {
         }
     }
 
-    fun hideScroller(delayMillis: Long = 700L) {
+    fun hideScroller(delayMillis: Long = 450L) {
         if (visibility != VISIBLE) return
         fadeAnimator?.cancel()
         fadeAnimator = ValueAnimator.ofFloat(contentAlpha, 0f).apply {
@@ -165,9 +171,10 @@ class AlphabetFastScroller : View {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (availableLetters.isEmpty()) return false
+        if (availableLetters.size <= 1) return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                if (contentAlpha < 0.25f) return false
                 parent.requestDisallowInterceptTouchEvent(true)
                 waveAnimator?.cancel()
                 waveProgress = 1f

@@ -1,5 +1,6 @@
 package com.aistra.hail.ui.main
 
+import android.os.Build
 import android.os.Bundle
 import android.view.Menu
 import android.view.View
@@ -9,6 +10,7 @@ import android.widget.ImageView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
@@ -43,14 +45,20 @@ class MainActivity : AppCompatActivity(), NavController.OnDestinationChangedList
     lateinit var homeSearchClear: ImageButton
     private lateinit var navController: NavController
     private lateinit var appBarConfiguration: AppBarConfiguration
+    private var biometricAuthenticated = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        biometricAuthenticated = savedInstanceState?.getBoolean(KEY_BIOMETRIC_AUTHENTICATED, false) == true
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val binding = initView()
-        if (!HailData.biometricLogin || BiometricManager.from(this)
-                .canAuthenticate(BIOMETRIC_STRONG or DEVICE_CREDENTIAL) != BiometricManager.BIOMETRIC_SUCCESS
-        ) return
+        if (biometricAuthenticated || !HailData.biometricLogin) return
+        val authenticators = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            BIOMETRIC_STRONG or DEVICE_CREDENTIAL
+        } else {
+            BIOMETRIC_WEAK or DEVICE_CREDENTIAL
+        }
+        if (BiometricManager.from(this).canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) return
         binding.root.isVisible = false
         val biometricPrompt = BiometricPrompt(
             this,
@@ -64,13 +72,19 @@ class MainActivity : AppCompatActivity(), NavController.OnDestinationChangedList
 
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     super.onAuthenticationSucceeded(result)
+                    biometricAuthenticated = true
                     binding.root.isVisible = true
                 }
             })
         val promptInfo = BiometricPrompt.PromptInfo.Builder().setTitle(getString(R.string.action_biometric))
-            .setSubtitle(getString(R.string.msg_biometric)).setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL)
+            .setSubtitle(getString(R.string.msg_biometric)).setAllowedAuthenticators(authenticators)
             .build()
         biometricPrompt.authenticate(promptInfo)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_BIOMETRIC_AUTHENTICATED, biometricAuthenticated)
     }
 
     private fun initView() = ActivityMainBinding.inflate(layoutInflater).apply {
@@ -109,6 +123,15 @@ class MainActivity : AppCompatActivity(), NavController.OnDestinationChangedList
         return true
     }
 
+    override fun onPrepareOptionsMenu(menu: Menu?): Boolean {
+        val currentId = if (::navController.isInitialized) navController.currentDestination?.id else null
+        menu?.findItem(R.id.nav_permafrost)?.isVisible = currentId != R.id.nav_permafrost
+        menu?.findItem(R.id.nav_apps)?.isVisible = currentId != R.id.nav_apps
+        menu?.findItem(R.id.nav_settings)?.isVisible = currentId != R.id.nav_settings
+        menu?.findItem(R.id.nav_about)?.isVisible = currentId != R.id.nav_about
+        return super.onPrepareOptionsMenu(menu)
+    }
+
     override fun onOptionsItemSelected(item: android.view.MenuItem): Boolean = when (item.itemId) {
         R.id.nav_permafrost, R.id.nav_apps, R.id.nav_settings, R.id.nav_about -> item.onNavDestinationSelected(navController)
         else -> super.onOptionsItemSelected(item)
@@ -142,4 +165,8 @@ class MainActivity : AppCompatActivity(), NavController.OnDestinationChangedList
         invalidateOptionsMenu()
     }
     private val NavDestination.isHomeSearchDestination get() = id == R.id.nav_home || id == R.id.nav_permafrost
+
+    companion object {
+        private const val KEY_BIOMETRIC_AUTHENTICATED = "biometric_authenticated"
+    }
 }

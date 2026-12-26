@@ -14,6 +14,7 @@ import com.aistra.hail.app.AppStateCache
 import com.aistra.hail.app.HailData
 import com.aistra.hail.services.AutoFreezeService
 import com.aistra.hail.utils.HDhizuku
+import com.aistra.hail.utils.HLog
 import com.aistra.hail.utils.HTarget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,18 +36,25 @@ class HailApp : Application() {
     }
 
     fun setAutoFreezeService(autoFreezeAfterLock: Boolean = HailData.autoFreezeAfterLock, context: Context = app) {
-        val version = autoFreezeServiceVersion.incrementAndGet()
         appScope.launch {
-            val start = shouldStartAutoFreezeService(autoFreezeAfterLock)
-            withContext(Dispatchers.Main) {
-                if (version == autoFreezeServiceVersion.get()) setAutoFreezeServiceEnabled(start, context)
-            }
+            syncAutoFreezeService(autoFreezeAfterLock, context)
+        }
+    }
+
+    suspend fun syncAutoFreezeService(
+        autoFreezeAfterLock: Boolean = HailData.autoFreezeAfterLock,
+        context: Context = app
+    ) {
+        val version = autoFreezeServiceVersion.incrementAndGet()
+        val start = withContext(Dispatchers.Default) { shouldStartAutoFreezeService(autoFreezeAfterLock) }
+        withContext(Dispatchers.Main) {
+            if (version == autoFreezeServiceVersion.get()) setAutoFreezeServiceEnabled(start, context)
         }
     }
 
     private fun shouldStartAutoFreezeService(autoFreezeAfterLock: Boolean): Boolean {
         if (!autoFreezeAfterLock) return false
-        val candidates = HailData.checkedList.filter {
+        val candidates = HailData.checkedListSnapshot().filter {
             it.packageName != packageName && !it.whitelisted
         }
         if (candidates.isEmpty()) return false
@@ -63,7 +71,12 @@ class HailApp : Application() {
         val intent = Intent(app, AutoFreezeService::class.java)
         if (start) {
             setAutoFreezeServiceEnabled(true)
-            ContextCompat.startForegroundService(context, intent)
+            runCatching {
+                ContextCompat.startForegroundService(context, intent)
+            }.onFailure {
+                HLog.e(it)
+                setAutoFreezeServiceEnabled(false)
+            }
         } else {
             stopService(intent)
             setAutoFreezeServiceEnabled(false)

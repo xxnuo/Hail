@@ -206,7 +206,7 @@ class AppsFragment : MainFragment(), AppsAdapter.OnItemClickListener, AppsAdapte
     private fun showUninstallDialog(name: CharSequence, pkg: String) {
         MaterialAlertDialogBuilder(activity).setTitle(name).setMessage(R.string.msg_uninstall)
             .setPositiveButton(android.R.string.ok) { _, _ ->
-                if (AppManager.uninstallApp(pkg)) onAppUninstalled(pkg)
+                if (AppManager.uninstallApp(pkg)) onAppUninstalled(pkg) else pendingUninstallPkg = pkg
             }.setNegativeButton(android.R.string.cancel, null).show()
     }
 
@@ -224,8 +224,15 @@ class AppsFragment : MainFragment(), AppsAdapter.OnItemClickListener, AppsAdapte
         val searchItem = menu.findItem(R.id.action_search)
         val searchView = searchItem.actionView as SearchView
         setupT9Search(searchView, searchItem, binding.recyclerView)
+        val savedQuery = model.query.value.orEmpty()
+        if (savedQuery.isNotEmpty()) {
+            searchItem.expandActionView()
+            searchView.setQuery(savedQuery, false)
+            searchView.clearFocus()
+        }
         searchView.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
             override fun onQueryTextChange(newText: String): Boolean {
+                if (newText == model.query.value.orEmpty()) return true
                 model.postQuery(newText, if (newText.isEmpty()) 0L else 300L)
                 return true
             }

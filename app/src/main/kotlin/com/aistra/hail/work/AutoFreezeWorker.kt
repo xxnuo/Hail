@@ -17,7 +17,7 @@ class AutoFreezeWorker(context: Context, params: WorkerParameters) : Worker(cont
                     && HSystem.isInteractive(applicationContext))
             || isSkipWhileCharging(applicationContext)
         ) return Result.success() // Not stopping the AutoFreezeService here. The worker will run at some point. Then we'll stop the Service
-        val checkedList = HailData.checkedList.filter { !isSkipApp(applicationContext, it) }
+        val checkedList = HailData.checkedListSnapshot().filter { !isSkipApp(applicationContext, it) }
         val result = AppManager.setListFrozen(
             true, checkedList, method = AppUsageHistory.Method.AUTO
         )

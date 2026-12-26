@@ -46,9 +46,10 @@ object AppManager {
         method: AppUsageHistory.Method = AppUsageHistory.Method.MANUAL
     ): String? = setListFrozenResult(frozen, appInfo, skipWhitelisted, method).toastArg
 
-    fun setAllFrozen(frozen: Boolean): SetListFrozenResult = setListFrozenResult(
+    fun setAllFrozen(frozen: Boolean, skipWhitelisted: Boolean = true): SetListFrozenResult = setListFrozenResult(
         frozen,
-        HailData.checkedList.filter { isAppFrozen(it.packageName) != frozen }
+        HailData.checkedListSnapshot().filter { isAppFrozen(it.packageName) != frozen },
+        skipWhitelisted = skipWhitelisted
     )
 
     fun setListFrozenResult(frozen: Boolean, vararg appInfo: AppInfo): SetListFrozenResult =
@@ -79,7 +80,7 @@ object AppManager {
 
     private fun List<AppInfo>.filterListFrozenTargets(skipWhitelisted: Boolean): List<AppInfo> {
         val whitelistedPackages = if (skipWhitelisted) {
-            HailData.checkedList.filter { it.whitelisted }.mapTo(mutableSetOf()) { it.packageName }
+            HailData.checkedListSnapshot().filter { it.whitelisted }.mapTo(mutableSetOf()) { it.packageName }
         } else emptySet()
         return filter {
             it.packageName != BuildConfig.APPLICATION_ID &&
@@ -108,7 +109,8 @@ object AppManager {
     private fun setSuListFrozen(frozen: Boolean, appInfo: List<AppInfo>): Pair<Set<String>, Boolean> {
         val packageNames = appInfo.map { it.packageName }
         val success = when (HailData.workingMode) {
-            HailData.MODE_SU_STOP -> if (frozen) HShell.forceStopApps(packageNames) else packageNames.toSet()
+            HailData.MODE_SU_STOP -> if (frozen) HShell.forceStopApps(packageNames)
+            else appInfo.filter { it.applicationInfo != null }.mapTo(mutableSetOf()) { it.packageName }
             HailData.MODE_SU_DISABLE -> HShell.setAppsDisabled(packageNames, frozen)
             HailData.MODE_SU_HIDE -> HShell.setAppsHidden(packageNames, frozen)
             HailData.MODE_SU_SUSPEND -> HShell.setAppsSuspended(packageNames, frozen)

@@ -560,6 +560,7 @@ class SettingsFragment : MainFragment(), MenuProvider {
                             if (result) {
                                 rememberState.value = mode
                                 if (HTarget.O) HDhizuku.setDelegatedScopes()
+                                activity.invalidateOptionsMenu()
                             }
                         }
                         false
@@ -610,7 +611,10 @@ class SettingsFragment : MainFragment(), MenuProvider {
                                     Shizuku.removeRequestPermissionResultListener(listener)
                                 }
                             }.first()
-                            if (result) rememberState.value = mode
+                            if (result) {
+                                rememberState.value = mode
+                                activity.invalidateOptionsMenu()
+                            }
                         }
                         false
                     }
@@ -685,11 +689,11 @@ class SettingsFragment : MainFragment(), MenuProvider {
 
     override fun onPrepareMenu(menu: Menu) {
         super.onPrepareMenu(menu)
-        if (HailData.workingMode.startsWith(HailData.SU) || HailData.workingMode.startsWith(
-                HailData.SHIZUKU
-            )
-        ) menu.findItem(R.id.action_terminal).isVisible = true
-        else if (HPolicy.isDeviceOwnerActive) menu.findItem(R.id.action_remove_owner).isVisible = true
+        val showTerminal = HailData.workingMode.startsWith(HailData.SU)
+                || HailData.workingMode.startsWith(HailData.JAILBREAK)
+                || HailData.workingMode.startsWith(HailData.SHIZUKU)
+        menu.findItem(R.id.action_terminal).isVisible = showTerminal
+        menu.findItem(R.id.action_remove_owner).isVisible = !showTerminal && HPolicy.isDeviceOwnerActive
     }
 
     private fun showTerminalDialog() {
